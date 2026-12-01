@@ -132,6 +132,15 @@ export async function reserveNotification(db: D1Database, bot: string, now: numb
 	return result.meta.changes === 1;
 }
 
+export const PRUNE_NOTIFICATIONS_SQL = `DELETE FROM notifications WHERE id IN (
+	SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
+)`;
+
+export const LIST_INBOX_SQL = `SELECT id, bot, title, body, tag, created_at, push, skip_reason
+ FROM notifications
+ ORDER BY created_at DESC, id DESC
+ LIMIT ?`;
+
 export async function insertNotification(
 	db: D1Database,
 	row: NotificationRow,
@@ -145,11 +154,7 @@ export async function insertNotification(
 		.run();
 	try {
 		await db
-			.prepare(
-				`DELETE FROM notifications WHERE id IN (
-					SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
-				)`,
-			)
+			.prepare(PRUNE_NOTIFICATIONS_SQL)
 			.bind(row.bot)
 			.run();
 	} catch {
@@ -159,12 +164,7 @@ export async function insertNotification(
 
 export async function listInbox(db: D1Database, limit: number): Promise<NotificationRow[]> {
 	const result = await db
-		.prepare(
-			`SELECT id, bot, title, body, tag, created_at, push, skip_reason
-			 FROM notifications
-			 ORDER BY created_at DESC, id DESC
-			 LIMIT ?`,
-		)
+		.prepare(LIST_INBOX_SQL)
 		.bind(limit)
 		.all<NotificationRow>();
 	return result.results ?? [];
