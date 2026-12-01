@@ -86,6 +86,47 @@ describe("JSON body limit", () => {
 		expect(accessEnv).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		{ chunk: new Uint8Array([0xff]), status: 400 },
+		{ chunk: new Uint8Array(LIMIT + 1), status: 413 },
+	])("rejects with $status without waiting for cancellation cleanup", async ({ chunk, status }) => {
+		let finishCleanup!: () => void;
+		const cleanup = new Promise<void>((resolve) => {
+			finishCleanup = resolve;
+		});
+		let cancellationStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			cancellationStarted = resolve;
+		});
+		const cancel = vi.fn(() => {
+			cancellationStarted();
+			return cleanup;
+		});
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(chunk);
+			},
+			cancel,
+		});
+		const bodyRequest = request(stream);
+		const result = readJson(bodyRequest).catch((err: unknown) => err);
+		try {
+			await started;
+			const pending = Symbol("pending");
+			const settled = await Promise.race([
+				result,
+				new Promise((resolve) => setTimeout(() => resolve(pending), 0)),
+			]);
+			expect(settled).toMatchObject({ status, code: "invalid_json" });
+			expect(cancel).toHaveBeenCalledOnce();
+			expect(bodyRequest.body?.locked).toBe(false);
+			expect(stream.locked).toBe(false);
+		} finally {
+			finishCleanup();
+			await result;
+		}
+	});
+
 	it("rejects one byte over the limit even when the character count is smaller", async () => {
 		const body = JSON.stringify({ body: "é".repeat((LIMIT - 12) / 2) + "aa" });
 		expect(new TextEncoder().encode(body).byteLength).toBe(LIMIT + 1);
