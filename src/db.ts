@@ -162,7 +162,7 @@ export async function listInbox(db: D1Database, limit: number): Promise<Notifica
 		.prepare(
 			`SELECT id, bot, title, body, tag, created_at, push, skip_reason
 			 FROM notifications
-			 ORDER BY created_at DESC
+			 ORDER BY created_at DESC, id DESC
 			 LIMIT ?`,
 		)
 		.bind(limit)
