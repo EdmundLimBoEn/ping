@@ -5,10 +5,12 @@ import { hmacHex } from "../src/hash";
 
 const OWNER = "test-owner-secret";
 const STEVE = "steve-secret";
+const OTHER = "other-test-secret";
 const DEVICE = "ab".repeat(32);
 
 async function seed() {
 	const secretHash = await hmacHex("pepper", STEVE);
+	await env.DB.prepare("DELETE FROM bot_notification_rate_limits").run();
 	await env.DB.prepare("DELETE FROM bots").run();
 	await env.DB.prepare("DELETE FROM devices").run();
 	await env.DB.prepare("DELETE FROM notifications").run();
@@ -17,6 +19,9 @@ async function seed() {
 	).run();
 	await env.DB.prepare("INSERT INTO bots (slug, secret_hash, created_at) VALUES (?, ?, ?)")
 		.bind("steve", secretHash, Date.now())
+		.run();
+	await env.DB.prepare("INSERT INTO bots (slug, secret_hash, created_at) VALUES (?, ?, ?)")
+		.bind("other", await hmacHex("pepper", OTHER), Date.now())
 		.run();
 }
 
@@ -27,11 +32,11 @@ function ownerHeaders(): HeadersInit {
 	};
 }
 
-async function notify(extra: Record<string, unknown> = {}) {
+async function notify(extra: Record<string, unknown> = {}, secret = STEVE) {
 	return SELF.fetch("https://ping.test/notify", {
 		method: "POST",
 		headers: {
-			authorization: `Bearer ${STEVE}`,
+			authorization: `Bearer ${secret}`,
 			"content-type": "application/json",
 		},
 		body: JSON.stringify({ title: "build", body: "green", tag: "ci", ...extra }),
@@ -123,5 +128,60 @@ describe("notify delivery", () => {
 			sent: 1,
 			failed: 0,
 		});
+	});
+});
+
+describe("notification quota", () => {
+	beforeEach(seed);
+
+	it("limits concurrent dummy notifications without storing rejected requests", async () => {
+		await SELF.fetch("https://ping.test/devices", {
+			method: "POST",
+			headers: ownerHeaders(),
+			body: JSON.stringify({ token: DEVICE, environment: "sandbox" }),
+		});
+		const responses = await Promise.all(Array.from({ length: 30 }, () => notify()));
+		const accepted = responses.filter((response) => response.status === 200);
+		const rejected = responses.filter((response) => response.status === 429);
+		expect(accepted).toHaveLength(20);
+		expect(rejected).toHaveLength(10);
+		for (const response of accepted) {
+			expect(await response.json()).toMatchObject({ push: "sent", sent: 1 });
+		}
+		for (const response of rejected) {
+			expect(await response.json()).toEqual({ error: "rate_limited" });
+		}
+		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications").first("count")).toBe(20);
+	});
+
+	it("accepts legitimate traffic from another bot while the first is at capacity", async () => {
+		for (let i = 0; i < 20; i++) expect((await notify()).status).toBe(200);
+		expect((await notify()).status).toBe(429);
+		const response = await notify({ title: "legitimate" }, OTHER);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ bot: "other", push: "none" });
+	});
+
+	it("allows legitimate traffic again after the quota window expires", async () => {
+		for (let i = 0; i < 20; i++) expect((await notify()).status).toBe(200);
+		expect((await notify()).status).toBe(429);
+		await env.DB.prepare("UPDATE bot_notification_rate_limits SET window_start = ? WHERE bot = ?")
+			.bind(Date.now() - 60_000, "steve").run();
+		expect((await notify()).status).toBe(200);
+	});
+
+	it("prunes only the sending bot's excess retained inbox messages", async () => {
+		await env.DB.prepare(
+			`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 500)
+			 INSERT INTO notifications (id, bot, title, body, created_at, push)
+			 SELECT 'old-' || n, 'steve', 'old', 'old', n + 1, 'none' FROM numbers`,
+		).run();
+		await env.DB.prepare(
+			"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('legitimate', 'other', 'old', 'old', 1, 'none')",
+		).run();
+		expect((await notify()).status).toBe(200);
+		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications WHERE bot = 'steve'").first("count")).toBe(500);
+		expect(await env.DB.prepare("SELECT id FROM notifications WHERE id = 'old-1'").first()).toBeNull();
+		expect(await env.DB.prepare("SELECT id FROM notifications WHERE id = 'legitimate'").first("id")).toBe("legitimate");
 	});
 });

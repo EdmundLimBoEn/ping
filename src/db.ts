@@ -106,6 +106,26 @@ export async function listDevices(db: D1Database): Promise<DeviceRow[]> {
 	return result.results ?? [];
 }
 
+const NOTIFICATION_WINDOW_MS = 60_000;
+const NOTIFICATION_LIMIT = 20;
+
+export async function reserveNotification(db: D1Database, bot: string, now: number): Promise<boolean> {
+	// Reserve quota atomically before delivery, including requests still in flight.
+	const cutoff = now - NOTIFICATION_WINDOW_MS;
+	const result = await db
+		.prepare(
+			`INSERT INTO bot_notification_rate_limits (bot, window_start, count)
+			 VALUES (?, ?, 1)
+			 ON CONFLICT(bot) DO UPDATE SET
+				window_start = CASE WHEN window_start <= ? THEN excluded.window_start ELSE window_start END,
+				count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END
+			 WHERE window_start <= ? OR count < ?`,
+		)
+		.bind(bot, now, cutoff, cutoff, cutoff, NOTIFICATION_LIMIT)
+		.run();
+	return result.meta.changes === 1;
+}
+
 export async function insertNotification(
 	db: D1Database,
 	row: NotificationRow,
@@ -120,9 +140,10 @@ export async function insertNotification(
 	await db
 		.prepare(
 			`DELETE FROM notifications WHERE id IN (
-				SELECT id FROM notifications ORDER BY created_at DESC LIMIT -1 OFFSET 500
+				SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
 			)`,
 		)
+		.bind(row.bot)
 		.run();
 }
 

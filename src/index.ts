@@ -9,6 +9,7 @@ import {
 	listDevices,
 	listInbox,
 	loadPrefs,
+	reserveNotification,
 	serializePrefs,
 	upsertDevice,
 	type PushOutcome,
@@ -79,6 +80,9 @@ async function notify(request: Request, env: Env): Promise<Response> {
 	const tag = parseTag(body.tag);
 	const now = new Date();
 	const createdAt = now.getTime();
+	if (!(await reserveNotification(env.DB, bot, createdAt))) {
+		return errorJson(429, "rate_limited");
+	}
 	const id = crypto.randomUUID();
 
 	const prefs = await loadPrefs(env.DB);
