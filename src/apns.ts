@@ -9,6 +9,7 @@ type JwtCache = { token: string; iat: number };
 const jwtCache = new Map<string, JwtCache>();
 const JWT_TTL_SECONDS = 50 * 60;
 const APNS_PAYLOAD_MAX_BYTES = 4096;
+const APNS_REQUEST_TIMEOUT_MS = 5000;
 
 export async function sendAlert(options: {
 	p8: string;
@@ -59,8 +60,10 @@ export async function sendAlert(options: {
 		serialized = JSON.stringify(payload);
 	}
 
+	const signal = AbortSignal.timeout(APNS_REQUEST_TIMEOUT_MS);
 	const response = await fetch(`${host}/3/device/${options.deviceToken}`, {
 		method: "POST",
+		signal,
 		headers: {
 			authorization: `bearer ${jwt}`,
 			"apns-topic": options.bundleId,
@@ -81,6 +84,7 @@ export async function sendAlert(options: {
 		const body = (await response.json()) as { reason?: string };
 		if (typeof body.reason === "string") reason = body.reason;
 	} catch {
+		signal.throwIfAborted();
 		reason = `http_${response.status}`;
 	}
 
