@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { test } from "node:test";
@@ -53,9 +56,12 @@ test("home notify example uses the configured URL and bearer token", async (t) =
 		server.once("error", reject);
 		server.listen(0, "127.0.0.1", resolve);
 	});
+	const curlHome = await mkdtemp(join(tmpdir(), "ping-curl-"));
+	t.after(() => rm(curlHome, { recursive: true, force: true }));
 	const options = {
 		env: {
 			PATH: process.env.PATH,
+			CURL_HOME: curlHome,
 			PING_URL: `http://127.0.0.1:${server.address().port}`,
 			STEVE_BOT_SECRET: "fixture-token",
 			NO_PROXY: "*",
