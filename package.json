@@ -10,7 +10,7 @@
 		"deploy:dry-run": "wrangler deploy --dry-run --outdir dist",
 		"verify": "npm ci && npm run types -- --env-file .dev.vars.example && tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json && npm test && npm run deploy:dry-run",
 		"test": "npm run test:cli && vitest run",
-		"test:cli": "node --test test/mint-bot-key.cli.mjs",
+		"test:cli": "node --test test/*.cli.mjs",
 		"test:watch": "vitest",
 		"types": "wrangler types",
 		"migrate:local": "wrangler d1 migrations apply ping --local",

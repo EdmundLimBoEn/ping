@@ -301,9 +301,9 @@ function home(): Response {
 <p>[PLACEHOLDER: one-line description of this personal push inbox]</p>
 <p>Health: <a href="/health"><code>GET /health</code></a></p>
 <p>Bots post to <code>POST /notify</code>. The iPhone app registers a device token at <code>POST /devices</code>.</p>
-<pre>curl -sS http://127.0.0.1:43123/notify \\
+<pre>curl -sS "$PING_URL/notify" \\
   -H 'content-type: application/json' \\
-  -H 'authorization: Bearer STEVE_BOT_SECRET' \\
+  -H "authorization: Bearer $STEVE_BOT_SECRET" \\
   -d '{"title":"steve","body":"deploy finished","tag":"ci"}'</pre>
 </html>`;
 	return new Response(html, {
