@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { deleteDevice, deleteDeviceIfUnchanged, insertNotification, listDevices, listInbox, upsertDevice } from "../src/db";
+import { LIST_INBOX_SQL, PRUNE_NOTIFICATIONS_SQL, deleteDevice, deleteDeviceIfUnchanged, insertNotification, listDevices, listInbox, upsertDevice } from "../src/db";
 
 const token = "a".repeat(64);
 const now = 1_800_000_000_000;
@@ -57,8 +57,7 @@ describe("inbox ordering", () => {
 describe("notification query plans", () => {
 	it("reads the inbox without a temporary sort", async () => {
 		const { results } = await env.DB.prepare(
-			`EXPLAIN QUERY PLAN SELECT id, bot, title, body, tag, created_at, push, skip_reason
-			 FROM notifications ORDER BY created_at DESC, id DESC LIMIT ?`,
+			`EXPLAIN QUERY PLAN ${LIST_INBOX_SQL}`,
 		).bind(100).all<{ detail: string }>();
 		const plan = results.map((row) => row.detail).join("\n");
 		expect(plan).toContain("idx_notifications_created");
@@ -67,9 +66,7 @@ describe("notification query plans", () => {
 
 	it("prunes per bot without a temporary sort", async () => {
 		const { results } = await env.DB.prepare(
-			`EXPLAIN QUERY PLAN DELETE FROM notifications WHERE id IN (
-				SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
-			)`,
+			`EXPLAIN QUERY PLAN ${PRUNE_NOTIFICATIONS_SQL}`,
 		).bind("test-bot").all<{ detail: string }>();
 		const plan = results.map((row) => row.detail).join("\n");
 		expect(plan).toContain("idx_notifications_bot");
