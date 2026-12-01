@@ -7,6 +7,7 @@ export type ApnsResult =
 type JwtCache = { token: string; iat: number };
 
 const jwtCache = new Map<string, JwtCache>();
+const pendingTokens = new Map<string, Promise<string>>();
 const JWT_TTL_SECONDS = 50 * 60;
 const APNS_PAYLOAD_MAX_BYTES = 4096;
 const APNS_REQUEST_TIMEOUT_MS = 5000;
@@ -104,6 +105,22 @@ export async function providerToken(p8: string, keyId: string, teamId: string): 
 		return cached.token;
 	}
 
+	const pending = pendingTokens.get(cacheKey);
+	if (pending) return pending;
+
+	const signing = signToken(p8, keyId, teamId, now)
+		.then((token) => {
+			jwtCache.set(cacheKey, { token, iat: now });
+			return token;
+		})
+		.finally(() => {
+			pendingTokens.delete(cacheKey);
+		});
+	pendingTokens.set(cacheKey, signing);
+	return signing;
+}
+
+async function signToken(p8: string, keyId: string, teamId: string, now: number): Promise<string> {
 	const header = base64Url(JSON.stringify({ alg: "ES256", kid: keyId }));
 	const claims = base64Url(JSON.stringify({ iss: teamId, iat: now }));
 	const signingInput = `${header}.${claims}`;
@@ -113,9 +130,7 @@ export async function providerToken(p8: string, keyId: string, teamId: string): 
 		key,
 		new TextEncoder().encode(signingInput),
 	);
-	const token = `${signingInput}.${base64Url(signature)}`;
-	jwtCache.set(cacheKey, { token, iat: now });
-	return token;
+	return `${signingInput}.${base64Url(signature)}`;
 }
 
 async function importP8(pem: string): Promise<CryptoKey> {

@@ -37,6 +37,61 @@ async function outgoingPayload(title: string, body: string, tag: string | null) 
 }
 
 describe("APNs provider token", () => {
+	async function concurrentSend(keyId: string) {
+		return sendAlert({
+			p8,
+			keyId,
+			teamId: "coalescing-test-team",
+			bundleId: "test.ping",
+			environment: "sandbox",
+			deviceToken: "ab".repeat(32),
+			title: "probe",
+			body: "test",
+			tag: null,
+			dryRun: false,
+		});
+	}
+
+	it("shares signing work between simultaneous cold sends", async () => {
+		const sign = vi.spyOn(crypto.subtle, "sign");
+		const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const results = await Promise.all([
+			concurrentSend("coalescing-test-key"),
+			concurrentSend("coalescing-test-key"),
+		]);
+
+		expect(results).toEqual([{ ok: true, apnsId: "ok" }, { ok: true, apnsId: "ok" }]);
+		expect(sign).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(new Headers(fetchMock.mock.calls[0][1]!.headers).get("authorization"))
+			.toBe(new Headers(fetchMock.mock.calls[1][1]!.headers).get("authorization"));
+	});
+
+	it("evicts failed signing work so a later send can retry", async () => {
+		const failure = new Error("signing failed");
+		const sign = vi.spyOn(crypto.subtle, "sign").mockRejectedValueOnce(failure);
+		const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const results = await Promise.allSettled([
+			concurrentSend("retry-test-key"),
+			concurrentSend("retry-test-key"),
+		]);
+		expect(results).toEqual([
+			{ status: "rejected", reason: failure },
+			{ status: "rejected", reason: failure },
+		]);
+		expect(sign).toHaveBeenCalledTimes(1);
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		expect(await concurrentSend("retry-test-key")).toEqual({ ok: true, apnsId: "ok" });
+		expect(await concurrentSend("retry-test-key")).toEqual({ ok: true, apnsId: "ok" });
+		expect(sign).toHaveBeenCalledTimes(2);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
 	it("signs the outgoing JWT and refreshes it at the cache expiry boundary", async () => {
 		const issuedAt = 1_800_000_000;
 		const clock = vi.spyOn(Date, "now").mockReturnValue(issuedAt * 1000 + 123);
