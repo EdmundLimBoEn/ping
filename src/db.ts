@@ -23,7 +23,7 @@ export type NotificationRow = {
 	body: string;
 	tag: string | null;
 	created_at: number;
-	push: string;
+	push: PushOutcome | "pending";
 	skip_reason: string | null;
 };
 
@@ -160,6 +160,18 @@ export async function insertNotification(
 	} catch {
 		console.error(JSON.stringify({ msg: "inbox_prune_failed" }));
 	}
+}
+
+export async function updateNotificationOutcome(
+	db: D1Database,
+	id: string,
+	push: PushOutcome,
+	skipReason: string | null,
+): Promise<void> {
+	await db
+		.prepare("UPDATE notifications SET push = ?, skip_reason = ? WHERE id = ?")
+		.bind(push, skipReason, id)
+		.run();
 }
 
 export async function listInbox(db: D1Database, limit: number): Promise<NotificationRow[]> {

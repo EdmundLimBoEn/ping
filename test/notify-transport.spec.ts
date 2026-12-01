@@ -40,6 +40,44 @@ describe("notify APNs failures", () => {
 
 	afterEach(() => vi.restoreAllMocks());
 
+	it.each([true, false])("persists before dispatch (insert fails: %s)", async (insertFails) => {
+		await env.DB.prepare("DELETE FROM devices WHERE token != ?").bind(TOKENS[0]).run();
+		if (insertFails) {
+			await env.DB.prepare(
+				"CREATE TRIGGER reject_notification_insert BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT, 'insert failed'); END",
+			).run();
+		}
+		let duringDispatch: Awaited<ReturnType<typeof listInbox>> | undefined;
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+			duringDispatch = await listInbox(env.DB, 50);
+			return new Response(null, { status: 200 });
+		});
+		try {
+			const response = await worker.fetch(
+				new Request("https://ping.test/notify", {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+					body: JSON.stringify({ title: "build", body: "green" }),
+				}),
+				{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+			);
+			if (insertFails) {
+				expect(response.status).toBe(500);
+				expect(fetchMock).not.toHaveBeenCalled();
+				expect(await listInbox(env.DB, 50)).toEqual([]);
+			} else {
+				expect(response.status).toBe(200);
+				const result = await response.json() as { id: string };
+				expect(result).toMatchObject({ push: "sent", sent: 1, failed: 0 });
+				expect(fetchMock).toHaveBeenCalledTimes(1);
+				expect(duringDispatch).toMatchObject([{ id: result.id, push: "pending", skip_reason: null }]);
+				expect(await listInbox(env.DB, 50)).toMatchObject([{ id: result.id, push: "sent", skip_reason: null }]);
+			}
+		} finally {
+			if (insertFails) await env.DB.prepare("DROP TRIGGER reject_notification_insert").run();
+		}
+	});
+
 	it.each([
 		{
 			scenario: "title at 200 units",
