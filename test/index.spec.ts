@@ -12,6 +12,8 @@ describe("health", () => {
 		const response = await SELF.fetch("https://ping.test/");
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toMatch(/text\/html/);
-		expect(await response.text()).toContain("POST /notify");
+		const html = await response.text();
+		expect(html).toContain("POST /notify");
+		expect(html).toContain("Ping sends bot notifications to your iPhone and keeps a recent inbox.");
 	});
 });
