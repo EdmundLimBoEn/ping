@@ -273,7 +273,11 @@ function assertTimeZone(timeZone: string): void {
 function clip(value: string, max: number): string {
 	const trimmed = value.trim();
 	if (trimmed.length === 0) throw new HttpError(400, "invalid_json");
-	return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+	if (trimmed.length <= max) return trimmed;
+	const before = trimmed.charCodeAt(max - 1);
+	const after = trimmed.charCodeAt(max);
+	const splitsPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+	return trimmed.slice(0, splitsPair ? max - 1 : max);
 }
 
 function home(): Response {

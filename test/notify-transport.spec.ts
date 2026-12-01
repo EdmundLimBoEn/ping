@@ -41,6 +41,49 @@ describe("notify APNs failures", () => {
 	afterEach(() => vi.restoreAllMocks());
 
 	it.each([
+		{
+			scenario: "title at 200 units",
+			title: "t".repeat(199) + "😀",
+			body: "green",
+			expectedTitle: "t".repeat(199),
+			expectedBody: "green",
+		},
+		{
+			scenario: "body at 2000 units",
+			title: "build",
+			body: "b".repeat(1999) + "😀",
+			expectedTitle: "build",
+			expectedBody: "b".repeat(1999),
+		},
+		{
+			scenario: "whole pairs ending at both limits",
+			title: "t".repeat(198) + "😀x",
+			body: "b".repeat(1998) + "😀x",
+			expectedTitle: "t".repeat(198) + "😀",
+			expectedBody: "b".repeat(1998) + "😀",
+		},
+	])("clips notification text without splitting surrogate pairs: $scenario", async ({ title, body, expectedTitle, expectedBody }) => {
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 200 }));
+		const response = await worker.fetch(
+			new Request("https://ping.test/notify", {
+				method: "POST",
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+				body: JSON.stringify({ title, body }),
+			}),
+			{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ push: "sent", sent: 3, failed: 0 });
+		const expected = { title: expectedTitle, body: expectedBody };
+		expect(await listInbox(env.DB, 50)).toMatchObject([expected]);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		for (const [, init] of fetchMock.mock.calls) {
+			expect(JSON.parse(init!.body as string).aps.alert).toEqual(expected);
+		}
+	});
+
+	it.each([
 		{ scenario: "corrected environment", environment: "production", elapsed: 0 },
 		{ scenario: "refreshed timestamp", environment: "sandbox", elapsed: 1000 },
 		{ scenario: "refresh in the same millisecond", environment: "sandbox", elapsed: 0 },
