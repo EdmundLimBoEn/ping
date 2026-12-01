@@ -145,6 +145,39 @@ describe("notify APNs failures", () => {
 		}
 	});
 
+	it("aborts a hung APNs response at the deadline and continues delivery", async () => {
+		const devices = await listDevices(env.DB);
+		let hungSignal: AbortSignal | undefined;
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			if (String(input).endsWith(`/3/device/${devices[1].token}`)) {
+				const signal = init?.signal;
+				if (!signal) throw new Error("Missing APNs deadline");
+				hungSignal = signal;
+				return new Promise<Response>((_, reject) => {
+					signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				});
+			}
+			return new Response(null, { status: 200 });
+		});
+
+		const response = await worker.fetch(
+			new Request("https://ping.test/notify", {
+				method: "POST",
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+				body: JSON.stringify({ title: "build", body: "green" }),
+			}),
+			{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+		);
+
+		expect(hungSignal?.aborted).toBe(true);
+		expect(hungSignal?.reason.name).toBe("TimeoutError");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ sent: 2, failed: 1, push: "sent" });
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(await listDevices(env.DB)).toEqual(devices);
+		expect(await listInbox(env.DB, 50)).toMatchObject([{ push: "sent" }]);
+	}, 10_000);
+
 	it.each([
 		{ scenario: "the middle device fails", allFail: false, sent: 2, failed: 1, push: "sent" },
 		{ scenario: "every device fails", allFail: true, sent: 0, failed: 3, push: "failed" },
