@@ -59,6 +59,12 @@ describe("JSON body limit", () => {
 		await expect(readJson(request(stream))).resolves.toEqual(value);
 	});
 
+	it("rejects malformed UTF-8 in notification text", async () => {
+		const bytes = new TextEncoder().encode('{"body":"a"}');
+		bytes[9] = 0xff;
+		await expect(readJson(request(bytes))).rejects.toMatchObject({ status: 400, code: "invalid_json" });
+	});
+
 	it("rejects one byte over the limit even when the character count is smaller", async () => {
 		const body = JSON.stringify({ body: "é".repeat((LIMIT - 12) / 2) + "aa" });
 		expect(new TextEncoder().encode(body).byteLength).toBe(LIMIT + 1);

@@ -27,7 +27,7 @@ export async function readJson(request: Request): Promise<Record<string, unknown
 		const reader = request.body?.getReader();
 		if (!reader) throw new HttpError(400, "invalid_json");
 		try {
-			const decoder = new TextDecoder();
+			const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 			let bytes = 0;
 			let text = "";
 			while (true) {
