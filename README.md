@@ -194,11 +194,11 @@ Auth:
 | GET | `/prefs` | owner | |
 | PUT | `/prefs` | owner | `{ "muted", "timezone", "quiet": { "start": "HH:MM", "end": "HH:MM" } \| null, "muted_tags": ["ci"] }` |
 
-`POST /notify` always writes an inbox row. `push` is `sent`, `skipped`, `none`, or `failed`. `reason` is `muted`, `muted_tag`, `quiet_hours`, `no_devices`, or `null`.
+`POST /notify` writes an inbox row for each accepted notification. Each bot may send up to 20 notifications per 60-second window; excess requests return HTTP 429 with `{"error":"rate_limited"}` before push delivery or inbox storage. `push` is `sent`, `skipped`, `none`, or `failed`. `reason` is `muted`, `muted_tag`, `quiet_hours`, `no_devices`, or `null`.
 
 Quiet hours use the stored IANA timezone. A window with `start` after `end` wraps midnight. `start` equal to `end` disables the window.
 
-Inbox `GET` groups rows by bot, newest first, and keeps the latest 500 notifications.
+Inbox `GET` groups rows by bot, newest first, and retains the latest 500 notifications per bot.
 
 ## Tests
 
