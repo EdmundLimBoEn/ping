@@ -171,7 +171,7 @@ async function notify(request: Request, env: Env): Promise<Response> {
 async function registerDevice(request: Request, env: Env): Promise<Response> {
 	const body = await readJson(request);
 	const token = requireString(body.token, "invalid_token");
-	if (!TOKEN_RE.test(token)) throw new HttpError(400, "invalid_token");
+	if (token.length % 2 !== 0 || !TOKEN_RE.test(token)) throw new HttpError(400, "invalid_token");
 	const environment = body.environment;
 	if (environment !== "production" && environment !== "sandbox") {
 		throw new HttpError(400, "invalid_environment");
