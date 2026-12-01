@@ -166,7 +166,10 @@ async function registerDevice(request: Request, env: Env): Promise<Response> {
 	const body = await readJson(request);
 	const token = requireString(body.token, "invalid_token");
 	if (!TOKEN_RE.test(token)) throw new HttpError(400, "invalid_token");
-	const environment = body.environment === "production" ? "production" : "sandbox";
+	const environment = body.environment;
+	if (environment !== "production" && environment !== "sandbox") {
+		throw new HttpError(400, "invalid_environment");
+	}
 	await upsertDevice(env.DB, token.toLowerCase(), environment, Date.now());
 	return json({ ok: true, token: token.toLowerCase(), environment });
 }
@@ -192,8 +195,9 @@ async function getPrefs(env: Env): Promise<Response> {
 
 async function putPrefs(request: Request, env: Env): Promise<Response> {
 	const body = await readJson(request);
-	const muted = Boolean(body.muted);
-	const timezone = optionalString(body.timezone) ?? "UTC";
+	const muted = body.muted;
+	if (typeof muted !== "boolean") throw new HttpError(400, "invalid_muted");
+	const timezone = requireString(body.timezone, "invalid_timezone");
 	assertTimeZone(timezone);
 	const mutedTags = parseMutedTags(body.muted_tags);
 	const quiet = parseQuiet(body.quiet);
@@ -227,7 +231,7 @@ function parseTag(value: unknown): string | null {
 }
 
 function parseMutedTags(value: unknown): string[] {
-	if (value === undefined || value === null) return [];
+	if (value === undefined) return [];
 	if (!Array.isArray(value)) throw new HttpError(400, "invalid_muted_tags");
 	if (value.length > 32) throw new HttpError(400, "invalid_muted_tags");
 	const tags: string[] = [];
