@@ -80,6 +80,11 @@ describe("decideDelivery", () => {
 			kind: "skip",
 			reason: "quiet_hours",
 		});
+		expect(decideDelivery(evening, "ci", new Date("2026-11-06T00:00:00Z"))).toEqual({
+			kind: "skip",
+			reason: "quiet_hours",
+		});
+		expect(decideDelivery(evening, "ci", new Date("2026-11-06T08:00:00Z"))).toEqual({ kind: "send" });
 		expect(decideDelivery(evening, "ci", noonUtc)).toEqual({ kind: "send" });
 	});
 
