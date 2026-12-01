@@ -212,6 +212,16 @@ Inbox `GET` groups rows by bot, newest first, and retains the latest 500 notific
 
 ## Tests
 
+From a clean checkout, run the full local verification sequence:
+
+```bash
+npm run verify
+```
+
+This installs locked dependencies with `npm ci`, generates Wrangler types using the checked-in placeholder environment file, typechecks the Worker and test TypeScript projects, runs Vitest, and runs the Wrangler deployment dry-run. It stops on the first failure. No deployment or configured database migration is performed; Vitest uses its isolated test database.
+
+To run only the tests:
+
 ```bash
 npm test
 ```

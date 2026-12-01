@@ -4,7 +4,7 @@ import worker from "../src/index";
 
 const LIMIT = 64 * 1024;
 
-function request(body: BodyInit, headers?: HeadersInit): Request {
+function request(body: BodyInit, headers?: HeadersInit): Parameters<typeof worker.fetch>[0] {
 	return new Request("https://ping.test/notify", { method: "POST", body, headers, ...{ duplex: "half" } });
 }
 

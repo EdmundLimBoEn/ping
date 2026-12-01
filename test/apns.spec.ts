@@ -5,8 +5,8 @@ let p8: string;
 const encoder = new TextEncoder();
 
 beforeAll(async () => {
-	const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-	const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
+	const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
+	const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey) as ArrayBuffer);
 	p8 = `-----BEGIN PRIVATE KEY-----\n${btoa(String.fromCharCode(...der))}\n-----END PRIVATE KEY-----`;
 });
 

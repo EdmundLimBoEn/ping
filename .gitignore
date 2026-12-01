@@ -19,3 +19,5 @@ DerivedData/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+worker-configuration.d.ts
