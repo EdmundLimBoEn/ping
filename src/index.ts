@@ -10,8 +10,10 @@ import {
 	listInbox,
 	loadPrefs,
 	reserveNotification,
+	rowToPrefs,
 	serializePrefs,
 	upsertDevice,
+	type PrefsRow,
 	type PushOutcome,
 } from "./db";
 import { isValidTag, minutesInTimeZone, parseClock } from "./delivery";
@@ -208,10 +210,11 @@ async function putPrefs(request: Request, env: Env): Promise<Response> {
 	if (quiet) {
 		minutesInTimeZone(new Date(), timezone);
 	}
-	await env.DB.prepare(
+	const row = await env.DB.prepare(
 		`UPDATE prefs
 		 SET muted = ?, timezone = ?, quiet_start = ?, quiet_end = ?, muted_tags = ?, updated_at = ?
-		 WHERE id = 1`,
+		 WHERE id = 1
+		 RETURNING muted, timezone, quiet_start, quiet_end, muted_tags`,
 	)
 		.bind(
 			muted ? 1 : 0,
@@ -221,9 +224,9 @@ async function putPrefs(request: Request, env: Env): Promise<Response> {
 			JSON.stringify(mutedTags),
 			Date.now(),
 		)
-		.run();
-	const prefs = await loadPrefs(env.DB);
-	return json(serializePrefs(prefs));
+		.first<PrefsRow>();
+	if (!row) throw new HttpError(500, "misconfigured");
+	return json(serializePrefs(rowToPrefs(row)));
 }
 
 function parseTag(value: unknown): string | null {
