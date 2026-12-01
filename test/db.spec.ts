@@ -29,20 +29,28 @@ describe("device registration cleanup", () => {
 
 describe("inbox ordering", () => {
 	it.each([["a", "z"], ["z", "a"]])("breaks timestamp ties by descending id (%s then %s)", async (first, second) => {
-		await env.DB.prepare("DELETE FROM notifications WHERE id IN (?, ?)").bind("a", "z").run();
-		for (const id of [first, second]) {
-			await insertNotification(env.DB, {
-				id,
-				bot: "test-bot",
-				title: "Test",
-				body: "Test",
-				tag: null,
-				created_at: now,
-				push: "none",
-				skip_reason: null,
-			});
+		// Use the opposite tie order so the index cannot mask a missing SQL tie-breaker.
+		await env.DB.prepare("DROP INDEX idx_notifications_created").run();
+		await env.DB.prepare("CREATE INDEX idx_notifications_created ON notifications (created_at DESC, id ASC)").run();
+		try {
+			await env.DB.prepare("DELETE FROM notifications WHERE id IN (?, ?)").bind("a", "z").run();
+			for (const id of [first, second]) {
+				await insertNotification(env.DB, {
+					id,
+					bot: "test-bot",
+					title: "Test",
+					body: "Test",
+					tag: null,
+					created_at: now,
+					push: "none",
+					skip_reason: null,
+				});
+			}
+			expect(await listInbox(env.DB, 2)).toMatchObject([{ id: "z" }, { id: "a" }]);
+		} finally {
+			await env.DB.prepare("DROP INDEX idx_notifications_created").run();
+			await env.DB.prepare("CREATE INDEX idx_notifications_created ON notifications (created_at DESC, id DESC)").run();
 		}
-		expect(await listInbox(env.DB, 2)).toMatchObject([{ id: "z" }, { id: "a" }]);
 	});
 });
 
