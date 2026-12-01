@@ -38,7 +38,12 @@ export async function readJson(request: Request): Promise<Record<string, unknown
 					await reader.cancel().catch(() => {});
 					throw new HttpError(413, "invalid_json");
 				}
-				text += decoder.decode(value, { stream: true });
+				try {
+					text += decoder.decode(value, { stream: true });
+				} catch (err) {
+					await reader.cancel().catch(() => {});
+					throw err;
+				}
 			}
 			parsed = JSON.parse(text + decoder.decode());
 		} finally {
