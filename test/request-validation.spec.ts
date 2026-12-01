@@ -1,6 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import worker from "../src/index";
 
 const DEVICE = "b".repeat(64);
 const PREFS = {
@@ -33,6 +34,79 @@ describe("preference request validation", () => {
 		expect(await cleared.json()).toEqual({
 			muted: false, timezone: "UTC", quiet: null, muted_tags: [],
 		});
+	});
+
+	it("acknowledges each overlapping preference replacement independently", async () => {
+		const other = {
+			muted: false,
+			timezone: "America/New_York",
+			quiet: { start: "01:00", end: "06:00" },
+			muted_tags: ["deploy"],
+		};
+		// Hold the first PUT after its database write while the second PUT completes.
+		const written = Promise.withResolvers<void>();
+		const resume = Promise.withResolvers<void>();
+		const pauseAfterWrite = async <T>(result: Promise<T>): Promise<T> => {
+			const value = await result;
+			written.resolve();
+			await resume.promise;
+			return value;
+		};
+		const db: D1Database = {
+			batch: env.DB.batch.bind(env.DB),
+			exec: env.DB.exec.bind(env.DB),
+			withSession: env.DB.withSession.bind(env.DB),
+			dump: env.DB.dump.bind(env.DB),
+			prepare(sql) {
+				const statement = env.DB.prepare(sql);
+				if (!sql.trimStart().startsWith("UPDATE prefs")) return statement;
+				return {
+					...statement,
+					bind(...args: unknown[]) {
+						const bound = statement.bind(...args);
+						return {
+							...bound,
+							run: <T>() => pauseAfterWrite(bound.run<T>()),
+							first: <T>() => pauseAfterWrite(bound.first<T>()),
+						} as D1PreparedStatement;
+					},
+				} as D1PreparedStatement;
+			},
+		};
+		const firstPending = worker.fetch(new Request("https://ping.test/prefs", {
+			method: "PUT",
+			headers: {
+				authorization: `Bearer ${env.OWNER_SECRET}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(PREFS),
+		}), { ...env, DB: db });
+		expect(await Promise.race([written.promise, firstPending])).toBeUndefined();
+		let second: Response;
+		try {
+			second = await owner("/prefs", "PUT", other);
+		} finally {
+			resume.resolve();
+		}
+		const first = await firstPending;
+		expect(first.status).toBe(200);
+		expect(second.status).toBe(200);
+		expect(await first.json()).toEqual(PREFS);
+		expect(await second.json()).toEqual(other);
+		const persisted = await owner("/prefs", "GET");
+		expect(persisted.status).toBe(200);
+		expect([PREFS, other]).toContainEqual(await persisted.json());
+	});
+
+	it("rejects a replacement when the singleton is missing", async () => {
+		await env.DB.prepare("DELETE FROM prefs WHERE id = 1").run();
+		try {
+			const response = await owner("/prefs", "PUT", PREFS);
+			expect(response.status).toBe(500);
+			expect(await response.json()).toEqual({ error: "misconfigured" });
+		} finally {
+			await env.DB.prepare("INSERT INTO prefs (id, updated_at) VALUES (1, 0)").run();
+		}
 	});
 
 	it("defaults an omitted timezone to UTC", async () => {
