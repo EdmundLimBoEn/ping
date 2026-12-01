@@ -127,7 +127,11 @@ async function notify(request: Request, env: Env): Promise<Response> {
 			} else {
 				failed += 1;
 				if (result.unregistered) {
-					await deleteDeviceIfUnchanged(env.DB, device);
+					try {
+						await deleteDeviceIfUnchanged(env.DB, device);
+					} catch {
+						console.error(JSON.stringify({ msg: "device_cleanup_failed" }));
+					}
 				}
 				console.error(
 					JSON.stringify({

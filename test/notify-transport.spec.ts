@@ -99,6 +99,52 @@ describe("notify APNs failures", () => {
 		}
 	});
 
+	it("continues delivery and stores the inbox when stale-device cleanup fails", async () => {
+		const devices = await listDevices(env.DB);
+		await env.DB.prepare(
+			"CREATE TRIGGER reject_device_cleanup BEFORE DELETE ON devices BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END",
+		).run();
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			if (String(input).endsWith(`/3/device/${devices[1].token}`)) {
+				return new Response(JSON.stringify({ reason: "BadDeviceToken" }), { status: 400 });
+			}
+			return new Response(null, { status: 200 });
+		});
+
+		try {
+			const response = await worker.fetch(
+				new Request("https://ping.test/notify", {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+					body: JSON.stringify({ title: "build", body: "green", tag: "ci" }),
+				}),
+				{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+			);
+
+			expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
+				devices.map((device) => `https://api.sandbox.push.apple.com/3/device/${device.token}`),
+			);
+			expect(response.status).toBe(200);
+			const result = (await response.json()) as { id: string };
+			expect(result).toMatchObject({ sent: 2, failed: 1, push: "sent" });
+			expect(await listInbox(env.DB, 50)).toEqual([
+				{
+					id: result.id,
+					bot: "transport-test",
+					title: "build",
+					body: "green",
+					tag: "ci",
+					created_at: expect.any(Number),
+					push: "sent",
+					skip_reason: null,
+				},
+			]);
+			expect(await listDevices(env.DB)).toEqual(devices);
+		} finally {
+			await env.DB.prepare("DROP TRIGGER reject_device_cleanup").run();
+		}
+	});
+
 	it.each([
 		{ scenario: "the middle device fails", allFail: false, sent: 2, failed: 1, push: "sent" },
 		{ scenario: "every device fails", allFail: true, sent: 0, failed: 3, push: "failed" },
