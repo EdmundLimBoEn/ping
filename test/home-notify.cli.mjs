@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
-test("home notify example uses the configured URL and bearer token", async () => {
+test("home notify example uses the configured URL and bearer token", async (t) => {
 	const worker = await build({
 		entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
 		bundle: true,
@@ -27,6 +29,7 @@ test("home notify example uses the configured URL and bearer token", async () =>
 	assert.equal(result.status, 0);
 	assert.deepEqual(result.stdout.split("\0"), [
 		"-sS",
+		"--fail-with-body",
 		"https://fixture.example/notify",
 		"-H",
 		"content-type: application/json",
@@ -36,4 +39,39 @@ test("home notify example uses the configured URL and bearer token", async () =>
 		'{"title":"steve","body":"deploy finished","tag":"ci"}',
 		"",
 	]);
+
+	const run = promisify(execFile);
+	let status = 200;
+	let body = '{"ok":true}';
+	const server = createServer((request, response) => {
+		request.resume();
+		response.writeHead(status, { "content-type": "application/json" });
+		response.end(body);
+	});
+	t.after(() => new Promise((resolve) => server.close(resolve)));
+	await new Promise((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	const options = {
+		env: {
+			PATH: process.env.PATH,
+			PING_URL: `http://127.0.0.1:${server.address().port}`,
+			STEVE_BOT_SECRET: "fixture-token",
+			NO_PROXY: "*",
+		},
+		encoding: "utf8",
+		timeout: 5000,
+	};
+
+	const success = await run("/bin/sh", ["-c", example], options);
+	assert.equal(success.stdout, body);
+
+	status = 429;
+	body = '{"error":"rate_limited"}';
+	await assert.rejects(run("/bin/sh", ["-c", example], options), (error) => {
+		assert.equal(error.code, 22);
+		assert.equal(error.stdout, body);
+		return true;
+	});
 });
