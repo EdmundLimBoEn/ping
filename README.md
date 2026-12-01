@@ -149,7 +149,7 @@ npx wrangler d1 migrations apply ping --remote
 npx wrangler d1 migrations list ping --remote
 ```
 
-Confirm that `0002_bot_notification_rate_limits.sql` is applied (no longer pending) on the target database before continuing. Stop if migration application or confirmation fails. Without `0002`, valid `POST /notify` requests can return 500 even when `GET /health` returns 200. The test suite applies migrations during setup, so passing tests do not confirm production migration order.
+Confirm that both `0002_bot_notification_rate_limits.sql` and `0003_device_registration_generation.sql` are applied (no longer pending) on the target database before continuing. Stop if migration application or confirmation fails. Without `0002`, valid `POST /notify` requests can return 500 even when `GET /health` returns 200. The test suite applies migrations during setup, so passing tests do not confirm production migration order.
 
 Only after confirming the migration, publish the Worker:
 
