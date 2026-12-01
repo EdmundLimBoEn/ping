@@ -13,6 +13,7 @@ import {
 	rowToPrefs,
 	serializePrefs,
 	upsertDevice,
+	updateNotificationOutcome,
 	type PrefsRow,
 	type PushOutcome,
 } from "./db";
@@ -91,6 +92,17 @@ async function notify(request: Request, env: Env): Promise<Response> {
 	const decision = deliveryForNotify(prefs, tag, now);
 	const devices = decision.kind === "send" ? await listDevices(env.DB) : [];
 
+	await insertNotification(env.DB, {
+		id,
+		bot,
+		title,
+		body: bodyText,
+		tag,
+		created_at: createdAt,
+		push: "pending",
+		skip_reason: null,
+	});
+
 	let push: PushOutcome = "skipped";
 	let skipReason: string | null = null;
 	let sent = 0;
@@ -147,16 +159,7 @@ async function notify(request: Request, env: Env): Promise<Response> {
 		push = sent > 0 ? "sent" : "failed";
 	}
 
-	await insertNotification(env.DB, {
-		id,
-		bot,
-		title,
-		body: bodyText,
-		tag,
-		created_at: createdAt,
-		push,
-		skip_reason: skipReason,
-	});
+	await updateNotificationOutcome(env.DB, id, push, skipReason);
 
 	return json({
 		id,
