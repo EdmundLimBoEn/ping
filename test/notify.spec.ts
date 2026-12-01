@@ -1,6 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
 import { hmacHex } from "../src/hash";
 
 const OWNER = "test-owner-secret";
@@ -93,24 +94,43 @@ describe("notify delivery", () => {
 	});
 
 	it("skips push during quiet hours", async () => {
-		const now = new Date();
-		const later = new Date(now.getTime() + 120_000);
-		const start = `${String(now.getUTCHours()).padStart(2, "0")}:${String(now.getUTCMinutes()).padStart(2, "0")}`;
-		const end = `${String(later.getUTCHours()).padStart(2, "0")}:${String(later.getUTCMinutes()).padStart(2, "0")}`;
-		await SELF.fetch("https://ping.test/prefs", {
+		const fixedNow = new Date("2026-11-05T12:00:00Z");
+		const preferences = {
+			muted: false,
+			timezone: "UTC",
+			quiet: { start: "11:00", end: "13:00" },
+		};
+		const prefs = await SELF.fetch("https://ping.test/prefs", {
 			method: "PUT",
 			headers: ownerHeaders(),
-			body: JSON.stringify({
-				muted: false,
-				timezone: "UTC",
-				quiet: { start, end },
-			}),
+			body: JSON.stringify(preferences),
 		});
-		const response = await notify();
-		expect(await response.json()).toMatchObject({
-			push: "skipped",
-			reason: "quiet_hours",
-		});
+		expect(prefs.status).toBe(200);
+		expect(await prefs.json()).toMatchObject(preferences);
+
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(fixedNow);
+			// Call the handler in this isolate so it observes the mocked Date.
+			const response = await worker.fetch(
+				new Request("https://ping.test/notify", {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${STEVE}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ title: "build", body: "green", tag: "ci" }),
+				}),
+				env,
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({
+				push: "skipped",
+				reason: "quiet_hours",
+			});
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("sends in dry-run after a device is registered", async () => {
