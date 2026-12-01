@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { unstable_getVarsForDev } from "wrangler";
 
 const script = fileURLToPath(new URL("../scripts/mint-bot-key.mjs", import.meta.url));
 
@@ -32,3 +36,82 @@ for (const [name, args] of [
 		}
 	});
 }
+
+test("minted keys authenticate and rotate with Wrangler's .dev.vars semantics", async (t) => {
+	const pepper = randomBytes(24).toString("hex");
+	const otherPepper = randomBytes(24).toString("hex");
+	const worker = await build({
+		entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
+		bundle: true,
+		format: "esm",
+		write: false,
+	});
+	for (const [name, baseline, rotated, override] of [
+		["LF", `BOT_KEY_PEPPER=${pepper}\n`, `BOT_KEY_PEPPER=${pepper}\n`],
+		["CRLF", `BOT_KEY_PEPPER=${pepper}\n`, `BOT_KEY_PEPPER=${pepper}\r\n`],
+		["double-quoted CRLF", `BOT_KEY_PEPPER="${pepper}\nsecond"\n`, `BOT_KEY_PEPPER="${pepper}\r\nsecond"\r\n`],
+		["single quotes", `BOT_KEY_PEPPER=${pepper}\n`, `BOT_KEY_PEPPER='${pepper}'\n`],
+		["environment override", `BOT_KEY_PEPPER=${pepper}\n`, `BOT_KEY_PEPPER=${otherPepper}\r\n`, pepper],
+	]) {
+		await t.test(name, async () => {
+			const cwd = mkdtempSync(join(tmpdir(), "ping-mint-"));
+			let mf;
+			try {
+				const varsPath = join(cwd, ".dev.vars");
+				writeFileSync(varsPath, rotated, { mode: 0o600 });
+				const bindings = unstable_getVarsForDev(
+					join(cwd, "wrangler.jsonc"),
+					undefined,
+					{},
+					undefined,
+					true,
+				);
+				mf = new Miniflare(convertV4MiniflareOptions({
+					modules: true,
+					script: worker.outputFiles[0].text,
+					compatibilityDate: "2026-10-19",
+					bindings: { BOT_KEY_PEPPER: override ?? bindings.BOT_KEY_PEPPER.value },
+					d1Databases: ["DB"],
+				}));
+				const db = await mf.getD1Database("DB");
+				await db.exec("CREATE TABLE bots (slug TEXT PRIMARY KEY, secret_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);");
+				async function mint(contents, environmentPepper) {
+					writeFileSync(varsPath, contents, { mode: 0o600 });
+					const result = spawnSync(process.execPath, [script, "fixture"], {
+						cwd,
+						env: environmentPepper ? { BOT_KEY_PEPPER: environmentPepper } : {},
+						encoding: "utf8",
+					});
+					assert.equal(result.status, 0, "mint failed");
+					const secret = result.stdout.match(/^Secret \(shown once\): (png_[\w-]+)$/m)?.[1];
+					const sql = result.stdout.split("\nSQL:\n")[1];
+					assert.ok(secret && sql, "missing mint output");
+					try {
+						await db.prepare(sql).run();
+					} catch {
+						assert.fail("minted SQL failed");
+					}
+					return secret;
+				}
+				async function authenticate(secret, expectedStatus, expectedError) {
+					// An authenticated request reaches title validation before notification delivery.
+					const response = await mf.dispatchFetch("https://ping.test/notify", {
+						method: "POST",
+						headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+						body: "{}",
+					});
+					assert.equal(response.status, expectedStatus);
+					assert.ok((await response.json()).error === expectedError, "unexpected response error");
+				}
+				const old = await mint(baseline);
+				await authenticate(old, 400, "invalid_title");
+				const current = await mint(rotated, override);
+				await authenticate(current, 400, "invalid_title");
+				await authenticate(old, 401, "unauthorized");
+			} finally {
+				await mf?.dispose();
+				rmSync(cwd, { recursive: true, force: true });
+			}
+		});
+	}
+});
