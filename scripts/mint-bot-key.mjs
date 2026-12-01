@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { parse } from "dotenv";
 
 const SLUG_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -14,37 +15,8 @@ function usage() {
 
 function readDevVars(filePath) {
 	if (!existsSync(filePath)) return {};
-	const text = readFileSync(filePath, "utf8");
-	const vars = {};
-	const lines = text.split(/\n/);
-	let i = 0;
-	while (i < lines.length) {
-		const line = lines[i];
-		if (!line || line.trim().startsWith("#")) {
-			i += 1;
-			continue;
-		}
-		const eq = line.indexOf("=");
-		if (eq === -1) {
-			i += 1;
-			continue;
-		}
-		const key = line.slice(0, eq).trim();
-		let value = line.slice(eq + 1);
-		if (value.startsWith('"')) {
-			let collected = value.slice(1);
-			while (!collected.endsWith('"') && i + 1 < lines.length) {
-				i += 1;
-				collected += `\n${lines[i]}`;
-			}
-			if (collected.endsWith('"')) collected = collected.slice(0, -1);
-			vars[key] = collected;
-		} else {
-			vars[key] = value;
-		}
-		i += 1;
-	}
-	return vars;
+	// Match the dotenv parser bundled by Wrangler for .dev.vars.
+	return parse(readFileSync(filePath));
 }
 
 function pepper() {
