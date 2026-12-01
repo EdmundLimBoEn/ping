@@ -174,20 +174,52 @@ describe("notification quota", () => {
 		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications").first("count")).toBe(20);
 	});
 
+	async function seedFullWindow(windowStart: number) {
+		await env.DB.prepare("INSERT INTO bot_notification_rate_limits (bot, window_start, count) VALUES (?, ?, ?)")
+			.bind("steve", windowStart, 20)
+			.run();
+	}
+
+	// SELF runs in another isolate and does not observe the mocked Date.
+	function notifyAt(now: number, secret = STEVE) {
+		vi.setSystemTime(now);
+		return worker.fetch(
+			new Request("https://ping.test/notify", {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${secret}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ title: "legitimate", body: "green", tag: "ci" }),
+			}),
+			env,
+		);
+	}
+
 	it("accepts legitimate traffic from another bot while the first is at capacity", async () => {
-		for (let i = 0; i < 20; i++) expect((await notify()).status).toBe(200);
-		expect((await notify()).status).toBe(429);
-		const response = await notify({ title: "legitimate" }, OTHER);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ bot: "other", push: "none" });
+		const windowStart = Date.parse("2026-11-05T12:00:00Z");
+		await seedFullWindow(windowStart);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			expect((await notifyAt(windowStart + 30_000)).status).toBe(429);
+			const response = await notifyAt(windowStart + 30_000, OTHER);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({ bot: "other", push: "none" });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("allows legitimate traffic again after the quota window expires", async () => {
-		for (let i = 0; i < 20; i++) expect((await notify()).status).toBe(200);
-		expect((await notify()).status).toBe(429);
-		await env.DB.prepare("UPDATE bot_notification_rate_limits SET window_start = ? WHERE bot = ?")
-			.bind(Date.now() - 60_000, "steve").run();
-		expect((await notify()).status).toBe(200);
+		const windowStart = Date.parse("2026-11-05T12:00:00Z");
+		await seedFullWindow(windowStart);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			expect((await notifyAt(windowStart + 59_999)).status).toBe(429);
+			expect((await notifyAt(windowStart + 60_000)).status).toBe(200);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("returns success after a failed inbox prune and restores the cap on the next insert", async () => {
