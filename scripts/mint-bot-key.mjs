@@ -59,10 +59,11 @@ function hmacHex(pepperValue, secret) {
 }
 
 const args = process.argv.slice(2);
-const slug = args.find((arg) => !arg.startsWith("--"));
+const slugs = args.filter((arg) => arg !== "--apply-local" && arg !== "--apply-remote");
+if (slugs.length !== 1 || slugs[0].startsWith("--")) usage();
+const [slug] = slugs;
 const applyLocal = args.includes("--apply-local");
 const applyRemote = args.includes("--apply-remote");
-if (!slug) usage();
 if (!SLUG_RE.test(slug)) {
 	console.error("Slug must match [a-z][a-z0-9-]{0,31}. Example: steve");
 	process.exit(2);
