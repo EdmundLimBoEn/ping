@@ -137,14 +137,18 @@ export async function insertNotification(
 		)
 		.bind(row.id, row.bot, row.title, row.body, row.tag, row.created_at, row.push, row.skip_reason)
 		.run();
-	await db
-		.prepare(
-			`DELETE FROM notifications WHERE id IN (
-				SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
-			)`,
-		)
-		.bind(row.bot)
-		.run();
+	try {
+		await db
+			.prepare(
+				`DELETE FROM notifications WHERE id IN (
+					SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
+				)`,
+			)
+			.bind(row.bot)
+			.run();
+	} catch {
+		console.error(JSON.stringify({ msg: "inbox_prune_failed" }));
+	}
 }
 
 export async function listInbox(db: D1Database, limit: number): Promise<NotificationRow[]> {

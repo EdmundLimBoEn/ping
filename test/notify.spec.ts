@@ -170,6 +170,42 @@ describe("notification quota", () => {
 		expect((await notify()).status).toBe(200);
 	});
 
+	it("returns success after a failed inbox prune and restores the cap on the next insert", async () => {
+		await env.DB.prepare(
+			`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 500)
+			 INSERT INTO notifications (id, bot, title, body, created_at, push)
+			 SELECT 'old-' || n, 'steve', 'old', 'old', n + 1, 'none' FROM numbers`,
+		).run();
+		await env.DB.prepare("INSERT INTO devices (token, environment, updated_at) VALUES (?, 'sandbox', ?)")
+			.bind(DEVICE, Date.now()).run();
+		await env.DB.prepare(
+			"CREATE TRIGGER reject_inbox_prune BEFORE DELETE ON notifications BEGIN SELECT RAISE(ABORT, 'prune failed'); END",
+		).run();
+
+		let firstId: string;
+		try {
+			const response = await notify();
+			expect(response.status).toBe(200);
+			const result = (await response.json()) as { id: string };
+			expect(result).toMatchObject({ bot: "steve", push: "sent", sent: 1, failed: 0, reason: null });
+			firstId = result.id;
+			expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications WHERE bot = 'steve'").first("count")).toBe(501);
+			expect(await env.DB.prepare("SELECT push FROM notifications WHERE id = ?").bind(firstId).first("push")).toBe("sent");
+		} finally {
+			await env.DB.prepare("DROP TRIGGER reject_inbox_prune").run();
+		}
+
+		const response = await notify();
+		expect(response.status).toBe(200);
+		const result = (await response.json()) as { id: string };
+		expect(result).toMatchObject({ bot: "steve", push: "sent", sent: 1, failed: 0, reason: null });
+		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications WHERE bot = 'steve'").first("count")).toBe(500);
+		expect(await env.DB.prepare("SELECT push FROM notifications WHERE id = ?").bind(firstId).first("push")).toBe("sent");
+		expect(await env.DB.prepare("SELECT push FROM notifications WHERE id = ?").bind(result.id).first("push")).toBe("sent");
+		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications WHERE id IN ('old-1', 'old-2')").first("count")).toBe(0);
+		expect(await env.DB.prepare("SELECT count FROM bot_notification_rate_limits WHERE bot = 'steve'").first("count")).toBe(2);
+	});
+
 	it("prunes only the sending bot's excess retained inbox messages", async () => {
 		await env.DB.prepare(
 			`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 500)
