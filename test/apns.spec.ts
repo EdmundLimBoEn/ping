@@ -2,15 +2,20 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { sendAlert } from "../src/apns";
 
 let p8: string;
+let publicKey: CryptoKey;
 const encoder = new TextEncoder();
 
 beforeAll(async () => {
 	const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
+	publicKey = keys.publicKey;
 	const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey) as ArrayBuffer);
 	p8 = `-----BEGIN PRIVATE KEY-----\n${btoa(String.fromCharCode(...der))}\n-----END PRIVATE KEY-----`;
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 async function outgoingPayload(title: string, body: string, tag: string | null) {
 	const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
@@ -30,6 +35,58 @@ async function outgoingPayload(title: string, body: string, tag: string | null) 
 	expect(fetchMock).toHaveBeenCalledTimes(1);
 	return fetchMock.mock.calls[0][1]!.body as string;
 }
+
+describe("APNs provider token", () => {
+	it("signs the outgoing JWT and refreshes it at the cache expiry boundary", async () => {
+		const issuedAt = 1_800_000_000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(issuedAt * 1000 + 123);
+		const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const send = async () => {
+			expect(await sendAlert({
+				p8,
+				keyId: "signing-test-key",
+				teamId: "signing-test-team",
+				bundleId: "test.ping",
+				environment: "sandbox",
+				deviceToken: "ab".repeat(32),
+				title: "probe",
+				body: "test",
+				tag: null,
+				dryRun: false,
+			})).toEqual({ ok: true, apnsId: "ok" });
+			const authorization = new Headers(fetchMock.mock.lastCall![1]!.headers).get("authorization");
+			expect(authorization).toMatch(/^bearer [A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$/);
+			return authorization!.slice("bearer ".length);
+		};
+		const decode = (segment: string) =>
+			Uint8Array.from(atob(segment.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+		const assertToken = async (token: string, iat: number) => {
+			const [header, claims, signature] = token.split(".");
+			const decoder = new TextDecoder();
+			expect(JSON.parse(decoder.decode(decode(header)))).toEqual({ alg: "ES256", kid: "signing-test-key" });
+			expect(JSON.parse(decoder.decode(decode(claims)))).toEqual({ iss: "signing-test-team", iat });
+			expect(await crypto.subtle.verify(
+				{ name: "ECDSA", hash: "SHA-256" },
+				publicKey,
+				decode(signature),
+				encoder.encode(`${header}.${claims}`),
+			)).toBe(true);
+		};
+
+		const first = await send();
+		await assertToken(first, issuedAt);
+
+		clock.mockReturnValue((issuedAt + 50 * 60) * 1000 - 1);
+		expect(await send()).toBe(first);
+
+		clock.mockReturnValue((issuedAt + 50 * 60) * 1000);
+		const refreshed = await send();
+		expect(refreshed).not.toBe(first);
+		await assertToken(refreshed, issuedAt + 50 * 60);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+});
 
 describe("APNs payload byte limit", () => {
 	it.each([
