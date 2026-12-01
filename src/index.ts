@@ -304,7 +304,7 @@ function home(): Response {
 <p>Ping sends bot notifications to your iPhone and keeps a recent inbox.</p>
 <p>Health: <a href="/health"><code>GET /health</code></a></p>
 <p>Bots post to <code>POST /notify</code>. The iPhone app registers a device token at <code>POST /devices</code>.</p>
-<pre>curl -sS --fail-with-body "$PING_URL/notify" \\
+<pre>curl -sS --fail-with-body "\${PING_URL%/}/notify" \\
   -H 'content-type: application/json' \\
   -H "authorization: Bearer $STEVE_BOT_SECRET" \\
   -d '{"title":"steve","body":"deploy finished","tag":"ci"}'</pre>

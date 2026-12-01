@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -24,24 +24,26 @@ test("home notify example uses the configured URL and bearer token", async (t) =
 	const example = (await response.text()).match(/<pre>(curl[\s\S]*?)<\/pre>/)?.[1];
 	assert.ok(example, "notify example is missing");
 
-	const result = spawnSync("/bin/sh", ["-c", 'curl() { printf "%s\\0" "$@"; }\n' + example], {
-		env: { PING_URL: "https://fixture.example", STEVE_BOT_SECRET: "fixture-token" },
-		encoding: "utf8",
-	});
-	assert.ifError(result.error);
-	assert.equal(result.status, 0);
-	assert.deepEqual(result.stdout.split("\0"), [
-		"-sS",
-		"--fail-with-body",
-		"https://fixture.example/notify",
-		"-H",
-		"content-type: application/json",
-		"-H",
-		"authorization: Bearer fixture-token",
-		"-d",
-		'{"title":"steve","body":"deploy finished","tag":"ci"}',
-		"",
-	]);
+	for (const base of ["https://fixture.example", "https://fixture.example/"]) {
+		const result = spawnSync("/bin/sh", ["-c", 'curl() { printf "%s\\0" "$@"; }\n' + example], {
+			env: { PING_URL: base, STEVE_BOT_SECRET: "fixture-token" },
+			encoding: "utf8",
+		});
+		assert.ifError(result.error);
+		assert.equal(result.status, 0);
+		assert.deepEqual(result.stdout.split("\0"), [
+			"-sS",
+			"--fail-with-body",
+			"https://fixture.example/notify",
+			"-H",
+			"content-type: application/json",
+			"-H",
+			"authorization: Bearer fixture-token",
+			"-d",
+			'{"title":"steve","body":"deploy finished","tag":"ci"}',
+			"",
+		]);
+	}
 
 	const run = promisify(execFile);
 	let status = 200;
@@ -80,4 +82,23 @@ test("home notify example uses the configured URL and bearer token", async (t) =
 		assert.equal(error.stdout, body);
 		return true;
 	});
+});
+
+test("README curl examples use exact endpoint paths with either base URL form", async () => {
+	const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+	const examples = [...readme.matchAll(/```bash\n(curl[\s\S]*?)\n```/g)].map((match) => match[1]);
+	assert.equal(examples.length, 3);
+
+	for (const base of ["https://fixture.example", "https://fixture.example/"]) {
+		const paths = examples.map((example) => {
+			const result = spawnSync("/bin/sh", ["-c", 'curl() { printf "%s\\0" "$@"; }\n' + example], {
+				env: { PING_URL: base, STEVE_BOT_SECRET: "fixture-token", OWNER_SECRET: "fixture-owner" },
+				encoding: "utf8",
+			});
+			assert.ifError(result.error);
+			assert.equal(result.status, 0);
+			return new URL(result.stdout.split("\0")[2]).pathname;
+		});
+		assert.deepEqual(paths, ["/notify", "/notify", "/inbox"]);
+	}
 });

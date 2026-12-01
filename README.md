@@ -106,7 +106,7 @@ npm run dev
 With no iPhone registered, the Worker stores the inbox row and returns `push: "none"`:
 
 ```bash
-curl -sS --fail-with-body "$PING_URL/notify" \
+curl -sS --fail-with-body "${PING_URL%/}/notify" \
   -H 'content-type: application/json' \
   -H "authorization: Bearer $STEVE_BOT_SECRET" \
   -d '{"title":"steve","body":"deploy finished","tag":"ci"}'
@@ -115,7 +115,7 @@ curl -sS --fail-with-body "$PING_URL/notify" \
 You can put the secret in the JSON body instead of the header:
 
 ```bash
-curl -sS --fail-with-body "$PING_URL/notify" \
+curl -sS --fail-with-body "${PING_URL%/}/notify" \
   -H 'content-type: application/json' \
   -d "{\"title\":\"steve\",\"body\":\"hello\",\"tag\":\"chat\",\"secret\":\"$STEVE_BOT_SECRET\"}"
 ```
@@ -123,7 +123,7 @@ curl -sS --fail-with-body "$PING_URL/notify" \
 Read the inbox with the owner secret (the iOS app does this too):
 
 ```bash
-curl -sS --fail-with-body "$PING_URL/inbox" \
+curl -sS --fail-with-body "${PING_URL%/}/inbox" \
   -H "authorization: Bearer $OWNER_SECRET"
 ```
 
