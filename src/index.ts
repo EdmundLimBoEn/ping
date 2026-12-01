@@ -301,7 +301,7 @@ function home(): Response {
   h1 { font-size: 1.5rem; }
 </style>
 <h1>Ping</h1>
-<p>[PLACEHOLDER: one-line description of this personal push inbox]</p>
+<p>Ping sends bot notifications to your iPhone and keeps a recent inbox.</p>
 <p>Health: <a href="/health"><code>GET /health</code></a></p>
 <p>Bots post to <code>POST /notify</code>. The iPhone app registers a device token at <code>POST /devices</code>.</p>
 <pre>curl -sS --fail-with-body "$PING_URL/notify" \\
