@@ -65,6 +65,27 @@ describe("JSON body limit", () => {
 		await expect(readJson(request(bytes))).rejects.toMatchObject({ status: 400, code: "invalid_json" });
 	});
 
+	it.each([false, true])("cancels an unfinished malformed UTF-8 stream (cancel rejects: %s)", async (rejectCancel) => {
+		const cancel = vi.fn(async () => {
+			if (rejectCancel) throw new Error("Cancellation failed");
+		});
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([0xff]));
+			},
+			cancel,
+		});
+		const accessEnv = vi.fn(() => {
+			throw new Error("Malformed requests must not access bindings");
+		});
+		const response = await worker.fetch(request(stream), new Proxy({} as Env, { get: accessEnv }));
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toEqual({ error: "invalid_json" });
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(accessEnv).not.toHaveBeenCalled();
+	});
+
 	it("rejects one byte over the limit even when the character count is smaller", async () => {
 		const body = JSON.stringify({ body: "é".repeat((LIMIT - 12) / 2) + "aa" });
 		expect(new TextEncoder().encode(body).byteLength).toBe(LIMIT + 1);
