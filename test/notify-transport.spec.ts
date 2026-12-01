@@ -14,8 +14,8 @@ describe("notify APNs failures", () => {
 			{ name: "ECDSA", namedCurve: "P-256" },
 			true,
 			["sign", "verify"],
-		);
-		const key = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+		) as CryptoKeyPair;
+		const key = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey) as ArrayBuffer);
 		p8 = `-----BEGIN PRIVATE KEY-----\n${btoa(String.fromCharCode(...key))}\n-----END PRIVATE KEY-----`;
 	});
 
