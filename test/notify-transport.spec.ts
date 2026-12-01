@@ -21,6 +21,7 @@ describe("notify APNs failures", () => {
 
 	beforeEach(async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
+		await env.DB.prepare("DELETE FROM bot_notification_rate_limits").run();
 		await env.DB.prepare("DELETE FROM notifications").run();
 		await env.DB.prepare("DELETE FROM devices").run();
 		await env.DB.prepare("DELETE FROM bots").run();
@@ -177,6 +178,48 @@ describe("notify APNs failures", () => {
 		expect(await listDevices(env.DB)).toEqual(devices);
 		expect(await listInbox(env.DB, 50)).toMatchObject([{ push: "sent" }]);
 	}, 10_000);
+
+	it.each([
+		{ scenario: "successful transport", sent: 3, failed: 0, push: "sent" },
+		{ scenario: "complete transport failure", sent: 0, failed: 3, push: "failed" },
+		{ scenario: "partial transport failure", sent: 2, failed: 1, push: "sent" },
+	])("consumes exactly one quota slot for $scenario", async ({ sent, failed, push }) => {
+		const now = Date.now();
+		await env.DB.prepare("INSERT INTO bot_notification_rate_limits (bot, window_start, count) VALUES (?, ?, ?)")
+			.bind("transport-test", now, 19)
+			.run();
+
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			if (failed === 3 || (failed === 1 && String(input).endsWith(`/3/device/${TOKENS[1]}`))) {
+				throw new TypeError("fetch failed");
+			}
+			return new Response(null, { status: 200 });
+		});
+		const notify = () => worker.fetch(
+			new Request("https://ping.test/notify", {
+				method: "POST",
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+				body: JSON.stringify({ title: "build", body: "green" }),
+			}),
+			{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+		);
+		const quotaCount = () => env.DB.prepare("SELECT count FROM bot_notification_rate_limits WHERE bot = ?")
+			.bind("transport-test")
+			.first("count");
+
+		const accepted = await notify();
+		expect(accepted.status).toBe(200);
+		expect(await accepted.json()).toMatchObject({ push, sent, failed });
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(await quotaCount()).toBe(20);
+
+		const rejected = await notify();
+		expect(rejected.status).toBe(429);
+		expect(await rejected.json()).toEqual({ error: "rate_limited" });
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(await quotaCount()).toBe(20);
+		expect(await listInbox(env.DB, 50)).toMatchObject([{ bot: "transport-test", push }]);
+	});
 
 	it.each([
 		{ scenario: "the middle device fails", allFail: false, sent: 2, failed: 1, push: "sent" },
