@@ -42,6 +42,50 @@ describe("inbox ordering", () => {
 				skip_reason: null,
 			});
 		}
-		expect(await listInbox(env.DB, 1)).toMatchObject([{ id: "z" }]);
+		expect(await listInbox(env.DB, 2)).toMatchObject([{ id: "z" }, { id: "a" }]);
+	});
+});
+
+describe("notification query plans", () => {
+	it("reads the inbox without a temporary sort", async () => {
+		const { results } = await env.DB.prepare(
+			`EXPLAIN QUERY PLAN SELECT id, bot, title, body, tag, created_at, push, skip_reason
+			 FROM notifications ORDER BY created_at DESC, id DESC LIMIT ?`,
+		).bind(100).all<{ detail: string }>();
+		const plan = results.map((row) => row.detail).join("\n");
+		expect(plan).toContain("idx_notifications_created");
+		expect(plan).not.toMatch(/TEMP B-TREE/i);
+	});
+
+	it("prunes per bot without a temporary sort", async () => {
+		const { results } = await env.DB.prepare(
+			`EXPLAIN QUERY PLAN DELETE FROM notifications WHERE id IN (
+				SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
+			)`,
+		).bind("test-bot").all<{ detail: string }>();
+		const plan = results.map((row) => row.detail).join("\n");
+		expect(plan).toContain("idx_notifications_bot");
+		expect(plan).not.toMatch(/TEMP B-TREE/i);
+	});
+
+	it("retains the 500 highest ids when timestamps tie, without pruning another bot", async () => {
+		const ids = Array.from({ length: 501 }, (_, i) => String(i).padStart(3, "0"));
+		for (const id of ids.slice(0, 500).reverse()) {
+			await env.DB.prepare(
+				"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES (?, ?, '', '', ?, 'none')",
+			).bind(id, "retention-bot", now).run();
+		}
+		await env.DB.prepare(
+			"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('other', 'other-bot', '', '', ?, 'none')",
+		).bind(now).run();
+		await insertNotification(env.DB, {
+			id: ids[500], bot: "retention-bot", title: "", body: "", tag: null,
+			created_at: now, push: "none", skip_reason: null,
+		});
+		const { results } = await env.DB.prepare(
+			"SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC",
+		).bind("retention-bot").all<{ id: string }>();
+		expect(results.map(({ id }) => id)).toEqual(ids.slice(1).reverse());
+		expect(await env.DB.prepare("SELECT id FROM notifications WHERE id = ?").bind("other").first()).toEqual({ id: "other" });
 	});
 });
