@@ -35,6 +35,16 @@ describe("preference request validation", () => {
 		});
 	});
 
+	it("defaults an omitted timezone to UTC", async () => {
+		const seed = await owner("/prefs", "PUT", PREFS);
+		expect(seed.status).toBe(200);
+		const response = await owner("/prefs", "PUT", { muted: true });
+		expect(response.status).toBe(200);
+		const expected = { muted: true, timezone: "UTC", quiet: null, muted_tags: [] };
+		expect(await response.json()).toEqual(expected);
+		expect(await (await owner("/prefs", "GET")).json()).toEqual(expected);
+	});
+
 	it.each([
 		{ field: "muted", value: "false", error: "invalid_muted" },
 		{ field: "muted", value: 0, error: "invalid_muted" },
@@ -43,7 +53,6 @@ describe("preference request validation", () => {
 		{ field: "muted", value: undefined, error: "invalid_muted" },
 		{ field: "timezone", value: 123, error: "invalid_timezone" },
 		{ field: "timezone", value: null, error: "invalid_timezone" },
-		{ field: "timezone", value: undefined, error: "invalid_timezone" },
 		{ field: "timezone", value: "Not/AZone", error: "invalid_timezone" },
 		{ field: "muted_tags", value: null, error: "invalid_muted_tags" },
 		{ field: "muted_tags", value: [123], error: "invalid_muted_tags" },

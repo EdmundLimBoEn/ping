@@ -197,7 +197,7 @@ async function putPrefs(request: Request, env: Env): Promise<Response> {
 	const body = await readJson(request);
 	const muted = body.muted;
 	if (typeof muted !== "boolean") throw new HttpError(400, "invalid_muted");
-	const timezone = requireString(body.timezone, "invalid_timezone");
+	const timezone = body.timezone === undefined ? "UTC" : requireString(body.timezone, "invalid_timezone");
 	assertTimeZone(timezone);
 	const mutedTags = parseMutedTags(body.muted_tags);
 	const quiet = parseQuiet(body.quiet);
