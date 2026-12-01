@@ -75,25 +75,37 @@ describe("notification query plans", () => {
 		expect(plan).toContain("idx_notifications_bot");
 		expect(plan).not.toMatch(/TEMP B-TREE/i);
 	});
+});
 
+describe("notification retention", () => {
 	it("retains the 500 highest ids when timestamps tie, without pruning another bot", async () => {
-		const ids = Array.from({ length: 501 }, (_, i) => String(i).padStart(3, "0"));
-		for (const id of ids.slice(0, 500).reverse()) {
+		// Make missing tie-breakers observable in both the prune and inbox queries.
+		await env.DB.prepare("DROP INDEX idx_notifications_bot").run();
+		await env.DB.prepare("DROP INDEX idx_notifications_created").run();
+		await env.DB.prepare("CREATE INDEX idx_notifications_bot ON notifications (bot, created_at DESC, id ASC)").run();
+		await env.DB.prepare("CREATE INDEX idx_notifications_created ON notifications (created_at DESC, id ASC)").run();
+		try {
+			const ids = Array.from({ length: 501 }, (_, i) => String(i).padStart(3, "0"));
+			for (const id of ids.slice(0, 500).reverse()) {
+				await env.DB.prepare(
+					"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES (?, ?, '', '', ?, 'none')",
+				).bind(id, "retention-bot", now).run();
+			}
 			await env.DB.prepare(
-				"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES (?, ?, '', '', ?, 'none')",
-			).bind(id, "retention-bot", now).run();
+				"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('other', 'other-bot', '', '', ?, 'none')",
+			).bind(now).run();
+			await insertNotification(env.DB, {
+				id: ids[500], bot: "retention-bot", title: "", body: "", tag: null,
+				created_at: now, push: "none", skip_reason: null,
+			});
+			const inbox = await listInbox(env.DB, 1000);
+			expect(inbox.filter(({ bot }) => bot === "retention-bot").map(({ id }) => id)).toEqual(ids.slice(1).reverse());
+			expect(inbox).toContainEqual(expect.objectContaining({ id: "other", bot: "other-bot" }));
+		} finally {
+			await env.DB.prepare("DROP INDEX idx_notifications_bot").run();
+			await env.DB.prepare("DROP INDEX idx_notifications_created").run();
+			await env.DB.prepare("CREATE INDEX idx_notifications_bot ON notifications (bot, created_at DESC, id DESC)").run();
+			await env.DB.prepare("CREATE INDEX idx_notifications_created ON notifications (created_at DESC, id DESC)").run();
 		}
-		await env.DB.prepare(
-			"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('other', 'other-bot', '', '', ?, 'none')",
-		).bind(now).run();
-		await insertNotification(env.DB, {
-			id: ids[500], bot: "retention-bot", title: "", body: "", tag: null,
-			created_at: now, push: "none", skip_reason: null,
-		});
-		const { results } = await env.DB.prepare(
-			"SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC",
-		).bind("retention-bot").all<{ id: string }>();
-		expect(results.map(({ id }) => id)).toEqual(ids.slice(1).reverse());
-		expect(await env.DB.prepare("SELECT id FROM notifications WHERE id = ?").bind("other").first()).toEqual({ id: "other" });
 	});
 });
