@@ -35,13 +35,13 @@ export async function readJson(request: Request): Promise<Record<string, unknown
 				if (done) break;
 				bytes += value.byteLength;
 				if (bytes > JSON_BODY_MAX_BYTES) {
-					await reader.cancel().catch(() => {});
+					void reader.cancel().catch(() => {});
 					throw new HttpError(413, "invalid_json");
 				}
 				try {
 					text += decoder.decode(value, { stream: true });
 				} catch (err) {
-					await reader.cancel().catch(() => {});
+					void reader.cancel().catch(() => {});
 					throw err;
 				}
 			}
