@@ -189,17 +189,35 @@ describe("notify APNs failures", () => {
 		}
 	});
 
-	it("aborts a hung APNs response at the deadline and continues delivery", async () => {
+	it.each(["fetch", "error body"] as const)("aborts a stalled APNs %s at the deadline and continues delivery", async (stage) => {
 		const devices = await listDevices(env.DB);
-		let hungSignal: AbortSignal | undefined;
+		const controllers: AbortController[] = [];
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+			const controller = new AbortController();
+			controllers.push(controller);
+			return controller.signal;
+		});
+		let stalledSignal: AbortSignal | undefined;
+		const onAbort = vi.fn();
 		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 			if (String(input).endsWith(`/3/device/${devices[1].token}`)) {
 				const signal = init?.signal;
 				if (!signal) throw new Error("Missing APNs deadline");
-				hungSignal = signal;
-				return new Promise<Response>((_, reject) => {
-					signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-				});
+				stalledSignal = signal;
+				const stall = (reject: (reason: unknown) => void) => {
+					signal.addEventListener("abort", () => {
+						onAbort();
+						reject(signal.reason);
+					}, { once: true });
+					queueMicrotask(() => controllers[1].abort(new DOMException("Deadline exceeded", "TimeoutError")));
+				};
+				if (stage === "fetch") return new Promise<Response>((_, reject) => stall(reject));
+				const body = new ReadableStream<Uint8Array>({
+					pull(controller) {
+						stall((reason) => controller.error(reason));
+					},
+				}, { highWaterMark: 0 });
+				return new Response(body, { status: 410 });
 			}
 			return new Response(null, { status: 200 });
 		});
@@ -213,14 +231,22 @@ describe("notify APNs failures", () => {
 			{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
 		);
 
-		expect(hungSignal?.aborted).toBe(true);
-		expect(hungSignal?.reason.name).toBe("TimeoutError");
+		expect(timeout.mock.calls).toEqual([[5_000], [5_000], [5_000]]);
+		expect(stalledSignal).toBe(controllers[1].signal);
+		expect(stalledSignal?.aborted).toBe(true);
+		expect(stalledSignal?.reason.name).toBe("TimeoutError");
+		expect(onAbort).toHaveBeenCalledTimes(1);
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ sent: 2, failed: 1, push: "sent" });
-		expect(fetchMock).toHaveBeenCalledTimes(3);
+		const result = (await response.json()) as { id: string };
+		expect(result).toMatchObject({ sent: 2, failed: 1, push: "sent" });
+		expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
+			devices.map((device) => `https://api.sandbox.push.apple.com/3/device/${device.token}`),
+		);
 		expect(await listDevices(env.DB)).toEqual(devices);
-		expect(await listInbox(env.DB, 50)).toMatchObject([{ push: "sent" }]);
-	}, 10_000);
+		expect(await listInbox(env.DB, 50)).toMatchObject([
+			{ id: result.id, bot: "transport-test", title: "build", body: "green", push: "sent" },
+		]);
+	}, 2_000);
 
 	it.each([
 		{ scenario: "successful transport", sent: 3, failed: 0, push: "sent" },
