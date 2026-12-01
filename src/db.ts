@@ -1,7 +1,12 @@
 import { HttpError } from "./http";
 import { decideDelivery, formatClock, isValidTag, parseClock, type Prefs } from "./delivery";
 
-export type DeviceRow = { token: string; environment: "sandbox" | "production"; updated_at: number };
+export type DeviceRow = {
+	token: string;
+	environment: "sandbox" | "production";
+	updated_at: number;
+	registration_generation: string;
+};
 
 export type PrefsRow = {
 	muted: number;
@@ -82,11 +87,12 @@ export async function upsertDevice(
 	// Give every refresh a distinct timestamp, even within the same millisecond.
 	await db
 		.prepare(
-			`INSERT INTO devices (token, environment, updated_at) VALUES (?, ?, ?)
+			`INSERT INTO devices (token, environment, updated_at, registration_generation) VALUES (?, ?, ?, ?)
 			 ON CONFLICT(token) DO UPDATE SET environment = excluded.environment,
-			 updated_at = MAX(excluded.updated_at, devices.updated_at + 1)`,
+			 updated_at = MAX(excluded.updated_at, devices.updated_at + 1),
+			 registration_generation = excluded.registration_generation`,
 		)
-		.bind(token, environment, now)
+		.bind(token, environment, now, crypto.randomUUID())
 		.run();
 }
 
@@ -96,13 +102,13 @@ export async function deleteDevice(db: D1Database, token: string): Promise<void>
 
 export async function deleteDeviceIfUnchanged(db: D1Database, device: DeviceRow): Promise<void> {
 	await db
-		.prepare("DELETE FROM devices WHERE token = ? AND environment = ? AND updated_at = ?")
-		.bind(device.token, device.environment, device.updated_at)
+		.prepare("DELETE FROM devices WHERE token = ? AND environment = ? AND updated_at = ? AND registration_generation = ?")
+		.bind(device.token, device.environment, device.updated_at, device.registration_generation)
 		.run();
 }
 
 export async function listDevices(db: D1Database): Promise<DeviceRow[]> {
-	const result = await db.prepare("SELECT token, environment, updated_at FROM devices").all<DeviceRow>();
+	const result = await db.prepare("SELECT token, environment, updated_at, registration_generation FROM devices").all<DeviceRow>();
 	return result.results ?? [];
 }
 
