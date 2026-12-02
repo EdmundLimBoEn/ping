@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { LIST_INBOX_SQL, PRUNE_NOTIFICATIONS_SQL, deleteDevice, deleteDeviceIfUnchanged, insertNotification, listDevices, listInbox, upsertDevice } from "../src/db";
+import { LIST_INBOX_SQL, PRUNE_NOTIFICATIONS_SQL, deleteDevice, deleteDeviceIfUnchanged, reserveAndInsertNotification, listDevices, listInbox, upsertDevice } from "../src/db";
 
 const token = "a".repeat(64);
 const now = 1_800_000_000_000;
@@ -35,7 +35,7 @@ describe("inbox ordering", () => {
 		try {
 			await env.DB.prepare("DELETE FROM notifications WHERE id IN (?, ?)").bind("a", "z").run();
 			for (const id of [first, second]) {
-				await insertNotification(env.DB, {
+				await reserveAndInsertNotification(env.DB, {
 					id,
 					bot: "test-bot",
 					title: "Test",
@@ -91,7 +91,7 @@ describe("notification retention", () => {
 			await env.DB.prepare(
 				"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('other', 'other-bot', '', '', ?, 'none')",
 			).bind(now).run();
-			await insertNotification(env.DB, {
+			await reserveAndInsertNotification(env.DB, {
 				id: ids[500], bot: "retention-bot", title: "", body: "", tag: null,
 				created_at: now, push: "none", skip_reason: null,
 			});

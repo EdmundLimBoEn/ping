@@ -115,23 +115,6 @@ export async function listDevices(db: D1Database): Promise<DeviceRow[]> {
 const NOTIFICATION_WINDOW_MS = 60_000;
 const NOTIFICATION_LIMIT = 20;
 
-export async function reserveNotification(db: D1Database, bot: string, now: number): Promise<boolean> {
-	// Reserve quota atomically before delivery, including requests still in flight.
-	const cutoff = now - NOTIFICATION_WINDOW_MS;
-	const result = await db
-		.prepare(
-			`INSERT INTO bot_notification_rate_limits (bot, window_start, count)
-			 VALUES (?, ?, 1)
-			 ON CONFLICT(bot) DO UPDATE SET
-				window_start = CASE WHEN window_start <= ? THEN excluded.window_start ELSE window_start END,
-				count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END
-			 WHERE window_start <= ? OR count < ?`,
-		)
-		.bind(bot, now, cutoff, cutoff, cutoff, NOTIFICATION_LIMIT)
-		.run();
-	return result.meta.changes === 1;
-}
-
 export const PRUNE_NOTIFICATIONS_SQL = `DELETE FROM notifications WHERE id IN (
 	SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
 )`;
@@ -141,17 +124,36 @@ export const LIST_INBOX_SQL = `SELECT id, bot, title, body, tag, created_at, pus
  ORDER BY created_at DESC, id DESC
  LIMIT ?`;
 
-export async function insertNotification(
+export async function reserveAndInsertNotification(
 	db: D1Database,
 	row: NotificationRow,
-): Promise<void> {
-	await db
-		.prepare(
+): Promise<boolean> {
+	const cutoff = row.created_at - NOTIFICATION_WINDOW_MS;
+	const atCapacitySQL = "bot = ? AND window_start > ? AND count >= ?";
+	// D1 batches are atomic. Charge quota only when the conditional inbox insert lands.
+	const [insert, reservation, capacity] = await db.batch([
+		db.prepare(
 			`INSERT INTO notifications (id, bot, title, body, tag, created_at, push, skip_reason)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(row.id, row.bot, row.title, row.body, row.tag, row.created_at, row.push, row.skip_reason)
-		.run();
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?
+			 WHERE NOT EXISTS (SELECT 1 FROM bot_notification_rate_limits WHERE ${atCapacitySQL})`,
+		).bind(row.id, row.bot, row.title, row.body, row.tag, row.created_at, row.push, row.skip_reason,
+			row.bot, cutoff, NOTIFICATION_LIMIT),
+		db.prepare(
+			`INSERT INTO bot_notification_rate_limits (bot, window_start, count)
+			 SELECT ?, ?, 1 WHERE changes() = 1
+			 ON CONFLICT(bot) DO UPDATE SET
+				window_start = CASE WHEN window_start <= ? THEN excluded.window_start ELSE window_start END,
+				count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END`,
+		).bind(row.bot, row.created_at, cutoff, cutoff),
+		db.prepare(
+			`SELECT 1 FROM bot_notification_rate_limits WHERE ${atCapacitySQL}`,
+		).bind(row.bot, cutoff, NOTIFICATION_LIMIT),
+	]);
+	if (insert.meta.changes === 0) {
+		if (capacity.results.length > 0) return false;
+		throw new HttpError(500, "internal");
+	}
+	if (reservation.meta.changes !== 1) throw new HttpError(500, "internal");
 	try {
 		await db
 			.prepare(PRUNE_NOTIFICATIONS_SQL)
@@ -160,6 +162,7 @@ export async function insertNotification(
 	} catch {
 		console.error(JSON.stringify({ msg: "inbox_prune_failed" }));
 	}
+	return true;
 }
 
 export async function updateNotificationOutcome(
