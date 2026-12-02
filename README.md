@@ -167,9 +167,9 @@ npx wrangler d1 migrations apply ping --remote
 npx wrangler d1 migrations list ping --remote
 ```
 
-Confirm that `0002_bot_notification_rate_limits.sql`, `0003_device_registration_generation.sql`, and `0004_notification_order_indexes.sql` are applied (no longer pending), in that order, on the target database before continuing. Stop if migration application or confirmation fails. Without `0002`, valid `POST /notify` requests can return 500 even when `GET /health` returns 200. The test suite applies migrations during setup, so passing tests do not confirm production migration order.
+Confirm that the migration list reports zero pending migrations on the target database, including `0005_notification_retention_counts.sql`. Stop if any migration is pending or if migration application or confirmation fails. Without `0002`, valid `POST /notify` requests can return 500 even when `GET /health` returns 200. Without `0005`, the notification retention query fails because `bot_notification_counts` is missing. The test suite applies migrations during setup, so passing tests do not confirm that production has all migrations applied.
 
-Only after confirming the migration, publish the Worker:
+Only after confirming zero pending migrations, publish the Worker:
 
 ```bash
 npx wrangler deploy
@@ -180,7 +180,7 @@ npx wrangler deploy
 - Custom Domain `api-ping.sillyapps.co` (the Worker is the origin; Cloudflare issues the certificate)
 - `workers_dev: true`, so `https://ping.<your-subdomain>.workers.dev` stays up as a fallback
 
-Attach the `sillyapps.co` zone in the Cloudflare dashboard separately (DNS is not created from this repo). After confirming the migration as above, `npx wrangler deploy` binds `api-ping.sillyapps.co`. If that hostname already has a CNAME, delete the CNAME first — a Custom Domain cannot sit on an existing CNAME.
+Attach the `sillyapps.co` zone in the Cloudflare dashboard separately (DNS is not created from this repo). After confirming zero pending migrations as above, `npx wrangler deploy` binds `api-ping.sillyapps.co`. If that hostname already has a CNAME, delete the CNAME first — a Custom Domain cannot sit on an existing CNAME.
 
 Point the iOS app at `https://api-ping.sillyapps.co`. Use the printed `*.workers.dev` URL only if the custom domain is not live yet. Mint steve against `--apply-remote` if you have not already.
 
