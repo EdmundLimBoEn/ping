@@ -2,7 +2,7 @@ export type ApnsEnvironment = "sandbox" | "production";
 
 export type ApnsResult =
 	| { ok: true; apnsId: string }
-	| { ok: false; status: number; reason: string; unregistered: boolean };
+	| { ok: false; status: number; reason: string; unregistered: boolean; invalidatedAt: number | null };
 
 type JwtCache = { token: string; iat: number };
 
@@ -81,9 +81,13 @@ export async function sendAlert(options: {
 	}
 
 	let reason = `http_${response.status}`;
+	let invalidatedAt: number | null = null;
 	try {
-		const body = (await response.json()) as { reason?: string };
+		const body = (await response.json()) as { reason?: string; timestamp?: unknown };
 		if (typeof body.reason === "string") reason = body.reason;
+		if (typeof body.timestamp === "number" && Number.isSafeInteger(body.timestamp) && body.timestamp > 0) {
+			invalidatedAt = body.timestamp;
+		}
 	} catch {
 		signal.throwIfAborted();
 		reason = `http_${response.status}`;
@@ -94,6 +98,7 @@ export async function sendAlert(options: {
 		status: response.status,
 		reason,
 		unregistered: response.status === 410 || reason === "Unregistered" || reason === "BadDeviceToken",
+		invalidatedAt,
 	};
 }
 
