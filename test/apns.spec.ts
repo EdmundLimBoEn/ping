@@ -92,6 +92,34 @@ describe("APNs provider token", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
+	it("refreshes a rejected provider token without evicting its replacement on a late rejection", async () => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+		const sign = vi.spyOn(crypto.subtle, "sign");
+		const expired = () => Response.json({ reason: "ExpiredProviderToken" }, { status: 403 });
+		let resolveLate!: (response: Response) => void;
+		const lateResponse = new Promise<Response>((resolve) => { resolveLate = resolve; });
+		const fetchMock = vi.fn<typeof fetch>()
+			.mockReturnValueOnce(lateResponse)
+			.mockImplementationOnce(async () => expired())
+			.mockImplementation(async () => new Response(null, { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const late = concurrentSend("expired-test-key");
+		const first = await concurrentSend("expired-test-key");
+		expect(first).toMatchObject({ ok: false, status: 403, reason: "ExpiredProviderToken" });
+		clock.mockReturnValue(1_800_000_001_000);
+		expect(await concurrentSend("expired-test-key")).toEqual({ ok: true, apnsId: "ok" });
+
+		resolveLate(expired());
+		expect(await late).toEqual(first);
+		expect(await concurrentSend("expired-test-key")).toEqual({ ok: true, apnsId: "ok" });
+		const authorizations = fetchMock.mock.calls.map(([, init]) => new Headers(init!.headers).get("authorization"));
+		expect(authorizations[0]).toBe(authorizations[1]);
+		expect(authorizations[2]).not.toBe(authorizations[0]);
+		expect(authorizations[3]).toBe(authorizations[2]);
+		expect(sign).toHaveBeenCalledTimes(2);
+	});
+
 	it("signs the outgoing JWT and refreshes it at the cache expiry boundary", async () => {
 		const issuedAt = 1_800_000_000;
 		const clock = vi.spyOn(Date, "now").mockReturnValue(issuedAt * 1000 + 123);

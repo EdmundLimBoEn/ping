@@ -93,6 +93,11 @@ export async function sendAlert(options: {
 		reason = `http_${response.status}`;
 	}
 
+	if (reason === "ExpiredProviderToken") {
+		const cacheKey = `${options.keyId}:${options.teamId}`;
+		if (jwtCache.get(cacheKey)?.token === jwt) jwtCache.delete(cacheKey);
+	}
+
 	return {
 		ok: false,
 		status: response.status,
