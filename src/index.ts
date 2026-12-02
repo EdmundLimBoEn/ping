@@ -116,7 +116,7 @@ async function notify(request: Request, env: Env): Promise<Response> {
 		skipReason = "no_devices";
 	} else {
 		const dryRun = env.APNS_DRY_RUN === "1";
-		for (const device of devices) {
+		await Promise.all(devices.map(async (device) => {
 			let result: ApnsResult;
 			try {
 				result = await sendAlert({
@@ -134,7 +134,7 @@ async function notify(request: Request, env: Env): Promise<Response> {
 			} catch {
 				failed += 1;
 				console.error(JSON.stringify({ msg: "apns_transport_failed" }));
-				continue;
+				return;
 			}
 			if (result.ok) {
 				sent += 1;
@@ -157,7 +157,7 @@ async function notify(request: Request, env: Env): Promise<Response> {
 					}),
 				);
 			}
-		}
+		}));
 		push = sent > 0 ? "sent" : "failed";
 	}
 
