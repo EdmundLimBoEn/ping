@@ -5,6 +5,7 @@ import {
 	deleteDeviceIfUnchanged,
 	deliveryForNotify,
 	groupInbox,
+	isNotificationQuotaFull,
 	listDevices,
 	listInbox,
 	loadPrefs,
@@ -87,6 +88,12 @@ async function notify(request: Request, env: Env): Promise<Response> {
 	const prefs = await loadPrefs(env.DB);
 	const decision = deliveryForNotify(prefs, tag, now);
 
+	// The early check avoids device reads at capacity; the reservation still enforces quota atomically.
+	if (decision.kind === "send" && await isNotificationQuotaFull(env.DB, bot, createdAt)) {
+		return errorJson(429, "rate_limited");
+	}
+	const devices = decision.kind === "send" ? await listDevices(env.DB) : [];
+
 	const stored = await reserveAndInsertNotification(env.DB, {
 		id,
 		bot,
@@ -100,8 +107,6 @@ async function notify(request: Request, env: Env): Promise<Response> {
 	if (!stored) {
 		return errorJson(429, "rate_limited");
 	}
-
-	const devices = decision.kind === "send" ? await listDevices(env.DB) : [];
 
 	let push: PushOutcome = "skipped";
 	let skipReason: string | null = null;
