@@ -139,7 +139,9 @@ async function notify(request: Request, env: Env): Promise<Response> {
 				sent += 1;
 			} else {
 				failed += 1;
-				if (result.unregistered) {
+				const requiresTimestamp = result.status === 410 || result.reason === "Unregistered";
+				if (result.unregistered && (!requiresTimestamp ||
+					(result.invalidatedAt !== null && result.invalidatedAt > device.updated_at))) {
 					try {
 						await deleteDeviceIfUnchanged(env.DB, device);
 					} catch {

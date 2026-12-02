@@ -206,6 +206,39 @@ describe("notify APNs failures", () => {
 		}
 	});
 
+	it.each([
+		{ scenario: "older", offset: -1, removed: false },
+		{ scenario: "equal", offset: 0, removed: false },
+		{ scenario: "newer", offset: 1, removed: true },
+		{ scenario: "missing", offset: null, removed: false },
+	])("only removes a registration for a newer APNs invalidation: $scenario", async ({ offset, removed }) => {
+		const registeredAt = 1_800_000_000_000;
+		await env.DB.prepare("UPDATE devices SET updated_at = ?").bind(registeredAt).run();
+		const before = await listDevices(env.DB);
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			if (String(input).endsWith(`/3/device/${TOKENS[0]}`)) {
+				return new Response(JSON.stringify({
+					reason: "Unregistered",
+					timestamp: offset === null ? undefined : registeredAt + offset,
+				}), { status: 410 });
+			}
+			return new Response(null, { status: 200 });
+		});
+		const response = await worker.fetch(
+			new Request("https://ping.test/notify", {
+				method: "POST",
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+				body: JSON.stringify({ title: "build", body: "green" }),
+			}),
+			{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+		);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ sent: 2, failed: 1, push: "sent" });
+		expect(await listDevices(env.DB)).toEqual(
+			removed ? before.filter((device) => device.token !== TOKENS[0]) : before,
+		);
+	});
+
 	it("continues delivery and stores the inbox when stale-device cleanup fails", async () => {
 		const devices = await listDevices(env.DB);
 		await env.DB.prepare(
