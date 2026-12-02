@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -36,6 +36,39 @@ for (const [name, args] of [
 		}
 	});
 }
+
+test("quickstart mint examples generate distinct keys for their labeled targets", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "ping-mint-"));
+	try {
+		writeFileSync(join(cwd, "npx"), '#!/bin/sh\nprintf "Wrangler argument: %s\\n" "$@"\n', { mode: 0o755 });
+		const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+		const secrets = [];
+		for (const [label, target] of [["Local", "local"], ["Remote", "remote"]]) {
+			const section = readme.split(`### ${label} setup\n`)[1]?.split(/\n#{2,3} /)[0];
+			const commands = [...(section ?? "").matchAll(/^node scripts\/mint-bot-key\.mjs (.+)$/gm)];
+			assert.equal(commands.length, 1, `expected one ${label} mint example`);
+			const args = commands[0][1].split(" ");
+			const pepper = randomBytes(24).toString("hex");
+			const result = spawnSync(process.execPath, [script, ...args], {
+				cwd,
+				env: { PATH: cwd + ":/usr/bin:/bin", BOT_KEY_PEPPER: pepper },
+				encoding: "utf8",
+			});
+			assert.equal(result.status, 0, "mint failed");
+			const secret = result.stdout.match(/^Secret \(shown once\): (png_[\w-]+)$/m)?.[1];
+			assert.ok(secret, "missing mint output");
+			const calls = [...result.stdout.matchAll(/^Wrangler argument: (--local|--remote)$/gm)];
+			assert.deepEqual(calls.map((call) => call[1]), [`--${target}`]);
+			const digest = result.stdout.match(/^Wrangler argument: INSERT INTO bots .+ VALUES \('steve', '([a-f0-9]{64})', /m)?.[1];
+			const expected = createHmac("sha256", pepper).update(secret).digest("hex");
+			assert.ok(digest === expected, `mint output does not match ${target} digest`);
+			secrets.push(secret);
+		}
+		assert.ok(secrets[0] !== secrets[1], "mint invocations reused a secret");
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
 
 test("minted keys authenticate and rotate with Wrangler's .dev.vars semantics", async (t) => {
 	const pepper = randomBytes(24).toString("hex");
