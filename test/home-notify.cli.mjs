@@ -84,21 +84,28 @@ test("home notify example uses the configured URL and bearer token", async (t) =
 	});
 });
 
-test("README curl examples use exact endpoint paths with either base URL form", async () => {
+test("README curl examples use exact URLs with either base URL form", async () => {
 	const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
 	const examples = [...readme.matchAll(/```bash\n(curl[\s\S]*?)\n```/g)].map((match) => match[1]);
 	assert.equal(examples.length, 3);
 
-	for (const base of ["https://fixture.example", "https://fixture.example/"]) {
-		const paths = examples.map((example) => {
-			const result = spawnSync("/bin/sh", ["-c", 'curl() { printf "%s\\0" "$@"; }\n' + example], {
-				env: { PING_URL: base, STEVE_BOT_SECRET: "fixture-token", OWNER_SECRET: "fixture-owner" },
-				encoding: "utf8",
+	function assertExampleUrls(examples) {
+		for (const base of ["https://fixture.example", "https://other-fixture.example/"]) {
+			const urls = examples.map((example) => {
+				const result = spawnSync("/bin/sh", ["-c", 'curl() { printf "%s\\0" "$@"; }\n' + example], {
+					env: { PING_URL: base, STEVE_BOT_SECRET: "fixture-token", OWNER_SECRET: "fixture-owner" },
+					encoding: "utf8",
+				});
+				assert.ifError(result.error);
+				assert.equal(result.status, 0);
+				return result.stdout.split("\0")[2];
 			});
-			assert.ifError(result.error);
-			assert.equal(result.status, 0);
-			return new URL(result.stdout.split("\0")[2]).pathname;
-		});
-		assert.deepEqual(paths, ["/notify", "/notify", "/inbox"]);
+			const origin = new URL(base).origin;
+			assert.deepEqual(urls, [`${origin}/notify`, `${origin}/notify`, `${origin}/inbox`]);
+		}
 	}
+
+	assertExampleUrls(examples);
+	const fixedHostExamples = examples.map((example) => example.replaceAll("${PING_URL%/}", "https://fixture.example"));
+	assert.throws(() => assertExampleUrls(fixedHostExamples), { code: "ERR_ASSERTION", operator: "deepStrictEqual" });
 });
