@@ -117,7 +117,8 @@ const NOTIFICATION_LIMIT = 20;
 const AT_CAPACITY_SQL = "bot = ? AND window_start > ? AND count >= ?";
 
 export const PRUNE_NOTIFICATIONS_SQL = `DELETE FROM notifications WHERE id IN (
-	SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
+	SELECT id FROM notifications WHERE bot = ?1 ORDER BY created_at ASC, id ASC
+	LIMIT MAX(0, COALESCE((SELECT count FROM bot_notification_counts WHERE bot = ?1), 0) - 500)
 )`;
 
 export const LIST_INBOX_SQL = `SELECT id, bot, title, body, tag, created_at, push, skip_reason
