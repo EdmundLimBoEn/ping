@@ -76,19 +76,37 @@ In the Apple Developer app identifier for `co.sillyapps.ping`, enable Push Notif
 
 The mint script hashes with the same HMAC the Worker uses. It prints the plaintext secret once.
 
+Each invocation generates a new secret. Use the pepper configured for the target you are minting for.
+
+### Local setup
+
 ```bash
 node scripts/mint-bot-key.mjs steve --apply-local
-node scripts/mint-bot-key.mjs steve --apply-remote
 ```
 
-Save the printed `png_…` secret in the bot. Example for steve:
+Save the secret printed by the local invocation in the bot:
 
 ```bash
-export STEVE_BOT_SECRET='png_…'
+export STEVE_BOT_SECRET='png_…' # Local invocation output
 export PING_URL='http://127.0.0.1:43123'
 ```
 
-After deploy, set `PING_URL` to `https://api-ping.sillyapps.co`. Until the custom domain is live, you can use the `https://ping.<your-subdomain>.workers.dev` fallback that Wrangler prints.
+### Remote setup
+
+```bash
+node scripts/mint-bot-key.mjs steve --apply-remote
+```
+
+Save the secret printed by the remote invocation in the bot:
+
+```bash
+export STEVE_BOT_SECRET='png_…' # Remote invocation output
+export PING_URL='https://api-ping.sillyapps.co'
+```
+
+Until the custom domain is live, you can use the `https://ping.<your-subdomain>.workers.dev` fallback that Wrangler prints.
+
+When switching between local and remote, change both `PING_URL` and `STEVE_BOT_SECRET` together, using the saved secret for that target.
 
 ## Run the Worker locally
 
