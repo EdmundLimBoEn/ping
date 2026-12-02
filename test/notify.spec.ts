@@ -220,6 +220,27 @@ describe("notification quota", () => {
 		);
 	}
 
+	it("does not charge quota or store a notification when device lookup fails", async () => {
+		const windowStart = Date.parse("2026-11-05T12:00:00Z");
+		await env.DB.prepare("INSERT INTO bot_notification_rate_limits (bot, window_start, count) VALUES (?, ?, ?)")
+			.bind("steve", windowStart, 19).run();
+		const quotaCount = () => env.DB.prepare("SELECT count FROM bot_notification_rate_limits WHERE bot = 'steve'").first("count");
+		const inboxCount = () => env.DB.prepare("SELECT COUNT(*) AS count FROM notifications").first("count");
+		const deviceRead = vi.spyOn(db, "listDevices").mockRejectedValueOnce(new Error("device read failed"));
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			expect((await notifyAt(windowStart + 30_000)).status).toBe(500);
+			expect(await quotaCount()).toBe(19);
+			expect(await inboxCount()).toBe(0);
+			expect((await notifyAt(windowStart + 30_000)).status).toBe(200);
+			expect(await quotaCount()).toBe(20);
+			expect(await inboxCount()).toBe(1);
+		} finally {
+			vi.useRealTimers();
+			deviceRead.mockRestore();
+		}
+	});
+
 	it("rejects a full quota before reading devices or calling APNs", async () => {
 		const windowStart = Date.parse("2026-11-05T12:00:00Z");
 		await seedFullWindow(windowStart);

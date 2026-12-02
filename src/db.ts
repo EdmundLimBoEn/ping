@@ -114,6 +114,7 @@ export async function listDevices(db: D1Database): Promise<DeviceRow[]> {
 
 const NOTIFICATION_WINDOW_MS = 60_000;
 const NOTIFICATION_LIMIT = 20;
+const AT_CAPACITY_SQL = "bot = ? AND window_start > ? AND count >= ?";
 
 export const PRUNE_NOTIFICATIONS_SQL = `DELETE FROM notifications WHERE id IN (
 	SELECT id FROM notifications WHERE bot = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
@@ -124,18 +125,24 @@ export const LIST_INBOX_SQL = `SELECT id, bot, title, body, tag, created_at, pus
  ORDER BY created_at DESC, id DESC
  LIMIT ?`;
 
+export async function isNotificationQuotaFull(db: D1Database, bot: string, now: number): Promise<boolean> {
+	const row = await db.prepare(
+		`SELECT 1 FROM bot_notification_rate_limits WHERE ${AT_CAPACITY_SQL}`,
+	).bind(bot, now - NOTIFICATION_WINDOW_MS, NOTIFICATION_LIMIT).first();
+	return row !== null;
+}
+
 export async function reserveAndInsertNotification(
 	db: D1Database,
 	row: NotificationRow,
 ): Promise<boolean> {
 	const cutoff = row.created_at - NOTIFICATION_WINDOW_MS;
-	const atCapacitySQL = "bot = ? AND window_start > ? AND count >= ?";
 	// D1 batches are atomic. Charge quota only when the conditional inbox insert lands.
 	const [insert, reservation, capacity] = await db.batch([
 		db.prepare(
 			`INSERT INTO notifications (id, bot, title, body, tag, created_at, push, skip_reason)
 			 SELECT ?, ?, ?, ?, ?, ?, ?, ?
-			 WHERE NOT EXISTS (SELECT 1 FROM bot_notification_rate_limits WHERE ${atCapacitySQL})`,
+			 WHERE NOT EXISTS (SELECT 1 FROM bot_notification_rate_limits WHERE ${AT_CAPACITY_SQL})`,
 		).bind(row.id, row.bot, row.title, row.body, row.tag, row.created_at, row.push, row.skip_reason,
 			row.bot, cutoff, NOTIFICATION_LIMIT),
 		db.prepare(
@@ -146,7 +153,7 @@ export async function reserveAndInsertNotification(
 				count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END`,
 		).bind(row.bot, row.created_at, cutoff, cutoff),
 		db.prepare(
-			`SELECT 1 FROM bot_notification_rate_limits WHERE ${atCapacitySQL}`,
+			`SELECT 1 FROM bot_notification_rate_limits WHERE ${AT_CAPACITY_SQL}`,
 		).bind(row.bot, cutoff, NOTIFICATION_LIMIT),
 	]);
 	if (insert.meta.changes === 0) {
