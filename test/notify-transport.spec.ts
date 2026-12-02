@@ -353,6 +353,50 @@ describe("notify APNs failures", () => {
 		]);
 	}, 2_000);
 
+	it("starts queued APNs deadlines only when a dispatch slot becomes free", async () => {
+		for (const token of ["01", "02", "03", "04"]) {
+			await env.DB.prepare("INSERT INTO devices (token, environment, updated_at) VALUES (?, ?, ?)")
+				.bind(token.repeat(32), "sandbox", Date.now())
+				.run();
+		}
+		const controllers: AbortController[] = [];
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+			const controller = new AbortController();
+			controllers.push(controller);
+			return controller.signal;
+		});
+		const deadlinesAtRelease: number[] = [];
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+			const signal = init!.signal!;
+			const controller = controllers.find((controller) => controller.signal === signal)!;
+			if (controllers.indexOf(controller) < 6) {
+				return new Promise<Response>((_, reject) => {
+					signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+					setTimeout(() => {
+						deadlinesAtRelease.push(timeout.mock.calls.length);
+						controller.abort(new DOMException("Deadline exceeded", "TimeoutError"));
+					}, 0);
+				});
+			}
+			expect(signal.aborted).toBe(false);
+			return new Response(null, { status: 200 });
+		});
+
+		const response = await worker.fetch(
+			new Request("https://ping.test/notify", {
+				method: "POST",
+				headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+				body: JSON.stringify({ title: "build", body: "green" }),
+			}),
+			{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+		);
+
+		expect(deadlinesAtRelease[0]).toBe(6);
+		expect(timeout.mock.calls).toEqual(Array.from({ length: 7 }, () => [5_000]));
+		expect(fetchMock).toHaveBeenCalledTimes(7);
+		expect(await response.json()).toMatchObject({ sent: 1, failed: 6, push: "sent" });
+	});
+
 	it.each([
 		{ scenario: "successful transport", sent: 3, failed: 0, push: "sent" },
 		{ scenario: "complete transport failure", sent: 0, failed: 3, push: "failed" },
