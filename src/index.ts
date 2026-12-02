@@ -159,7 +159,11 @@ async function notify(request: Request, env: Env): Promise<Response> {
 		push = sent > 0 ? "sent" : "failed";
 	}
 
-	await updateNotificationOutcome(env.DB, id, push, skipReason);
+	try {
+		await updateNotificationOutcome(env.DB, id, push, skipReason);
+	} catch {
+		console.error(JSON.stringify({ msg: "notification_outcome_update_failed" }));
+	}
 
 	return json({
 		id,
