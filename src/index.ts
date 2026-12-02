@@ -86,7 +86,6 @@ async function notify(request: Request, env: Env): Promise<Response> {
 
 	const prefs = await loadPrefs(env.DB);
 	const decision = deliveryForNotify(prefs, tag, now);
-	const devices = decision.kind === "send" ? await listDevices(env.DB) : [];
 
 	const stored = await reserveAndInsertNotification(env.DB, {
 		id,
@@ -101,6 +100,8 @@ async function notify(request: Request, env: Env): Promise<Response> {
 	if (!stored) {
 		return errorJson(429, "rate_limited");
 	}
+
+	const devices = decision.kind === "send" ? await listDevices(env.DB) : [];
 
 	let push: PushOutcome = "skipped";
 	let skipReason: string | null = null;
