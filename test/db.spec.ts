@@ -82,8 +82,8 @@ describe("notification retention", () => {
 		await env.DB.prepare("CREATE INDEX idx_notifications_bot ON notifications (bot, created_at DESC, id ASC)").run();
 		await env.DB.prepare("CREATE INDEX idx_notifications_created ON notifications (created_at DESC, id ASC)").run();
 		try {
-			const ids = Array.from({ length: 501 }, (_, i) => String(i).padStart(3, "0"));
-			const seedIds = ids.slice(0, 500).reverse();
+			const ids = Array.from({ length: 503 }, (_, i) => String(i).padStart(3, "0"));
+			const seedIds = ids.slice(0, 502).reverse();
 			for (let offset = 0; offset < seedIds.length; offset += 50) {
 				await env.DB.batch(seedIds.slice(offset, offset + 50).map((id) =>
 					env.DB.prepare(
@@ -95,11 +95,12 @@ describe("notification retention", () => {
 				"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('other', 'other-bot', '', '', ?, 'none')",
 			).bind(now).run();
 			await reserveAndInsertNotification(env.DB, {
-				id: ids[500], bot: "retention-bot", title: "", body: "", tag: null,
+				id: ids[502], bot: "retention-bot", title: "", body: "", tag: null,
 				created_at: now, push: "none", skip_reason: null,
 			});
+			expect((await env.DB.prepare(PRUNE_NOTIFICATIONS_SQL).bind("retention-bot").run()).meta.changes).toBe(0);
 			const inbox = await listInbox(env.DB, 1000);
-			expect(inbox.filter(({ bot }) => bot === "retention-bot").map(({ id }) => id)).toEqual(ids.slice(1).reverse());
+			expect(inbox.filter(({ bot }) => bot === "retention-bot").map(({ id }) => id)).toEqual(ids.slice(3).reverse());
 			expect(inbox).toContainEqual(expect.objectContaining({ id: "other", bot: "other-bot" }));
 		} finally {
 			await env.DB.prepare("DROP INDEX idx_notifications_bot").run();
