@@ -285,7 +285,7 @@ describe("notify APNs failures", () => {
 		}
 	});
 
-	it.each(["fetch", "error body"] as const)("aborts a stalled APNs %s at the deadline and continues delivery", async (stage) => {
+	it.each(["fetch", "error body"] as const)("delivers to a healthy device before two stalled APNs %s deadlines", async (stage) => {
 		const devices = await listDevices(env.DB);
 		const controllers: AbortController[] = [];
 		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
@@ -293,19 +293,24 @@ describe("notify APNs failures", () => {
 			controllers.push(controller);
 			return controller.signal;
 		});
-		let stalledSignal: AbortSignal | undefined;
+		const stalledSignals: AbortSignal[] = [];
+		let healthyDelivered = false;
+		const healthyAtDeadline: boolean[] = [];
 		const onAbort = vi.fn();
 		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-			if (String(input).endsWith(`/3/device/${devices[1].token}`)) {
+			if (devices.slice(0, 2).some((device) => String(input).endsWith(`/3/device/${device.token}`))) {
 				const signal = init?.signal;
 				if (!signal) throw new Error("Missing APNs deadline");
-				stalledSignal = signal;
+				stalledSignals.push(signal);
 				const stall = (reject: (reason: unknown) => void) => {
 					signal.addEventListener("abort", () => {
 						onAbort();
 						reject(signal.reason);
 					}, { once: true });
-					queueMicrotask(() => controllers[1].abort(new DOMException("Deadline exceeded", "TimeoutError")));
+					setTimeout(() => {
+						healthyAtDeadline.push(healthyDelivered);
+						controllers.find((controller) => controller.signal === signal)!.abort(new DOMException("Deadline exceeded", "TimeoutError"));
+					}, 0);
 				};
 				if (stage === "fetch") return new Promise<Response>((_, reject) => stall(reject));
 				const body = new ReadableStream<Uint8Array>({
@@ -315,6 +320,7 @@ describe("notify APNs failures", () => {
 				}, { highWaterMark: 0 });
 				return new Response(body, { status: 410 });
 			}
+			healthyDelivered = true;
 			return new Response(null, { status: 200 });
 		});
 
@@ -328,13 +334,16 @@ describe("notify APNs failures", () => {
 		);
 
 		expect(timeout.mock.calls).toEqual([[5_000], [5_000], [5_000]]);
-		expect(stalledSignal).toBe(controllers[1].signal);
-		expect(stalledSignal?.aborted).toBe(true);
-		expect(stalledSignal?.reason.name).toBe("TimeoutError");
-		expect(onAbort).toHaveBeenCalledTimes(1);
+		expect(healthyAtDeadline).toEqual([true, true]);
+		expect(stalledSignals).toEqual(controllers.slice(0, 2).map((controller) => controller.signal));
+		for (const signal of stalledSignals) {
+			expect(signal.aborted).toBe(true);
+			expect(signal.reason.name).toBe("TimeoutError");
+		}
+		expect(onAbort).toHaveBeenCalledTimes(2);
 		expect(response.status).toBe(200);
 		const result = (await response.json()) as { id: string };
-		expect(result).toMatchObject({ sent: 2, failed: 1, push: "sent" });
+		expect(result).toMatchObject({ sent: 1, failed: 2, push: "sent" });
 		expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(
 			devices.map((device) => `https://api.sandbox.push.apple.com/3/device/${device.token}`),
 		);
