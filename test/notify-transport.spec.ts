@@ -78,6 +78,31 @@ describe("notify APNs failures", () => {
 		}
 	});
 
+	it("returns the delivery result when the final outcome write fails", async () => {
+		await env.DB.prepare("DELETE FROM devices WHERE token != ?").bind(TOKENS[0]).run();
+		await env.DB.prepare(
+			"CREATE TRIGGER reject_notification_update BEFORE UPDATE ON notifications BEGIN SELECT RAISE(ABORT, 'update failed'); END",
+		).run();
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 200 }));
+		try {
+			const response = await worker.fetch(
+				new Request("https://ping.test/notify", {
+					method: "POST",
+					headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
+					body: JSON.stringify({ title: "build", body: "green" }),
+				}),
+				{ ...env, APNS_P8: p8, APNS_KEY_ID: "TRANSPORT", APNS_DRY_RUN: "0" },
+			);
+			expect(response.status).toBe(200);
+			const result = await response.json() as { id: string };
+			expect(result).toMatchObject({ id: expect.any(String), push: "sent", reason: null, sent: 1, failed: 0 });
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			expect(await listInbox(env.DB, 50)).toMatchObject([{ id: result.id, push: "pending", skip_reason: null }]);
+		} finally {
+			await env.DB.prepare("DROP TRIGGER reject_notification_update").run();
+		}
+	});
+
 	it.each([
 		{
 			scenario: "title at 200 units",
