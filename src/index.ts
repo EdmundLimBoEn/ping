@@ -5,11 +5,10 @@ import {
 	deleteDeviceIfUnchanged,
 	deliveryForNotify,
 	groupInbox,
-	insertNotification,
 	listDevices,
 	listInbox,
 	loadPrefs,
-	reserveNotification,
+	reserveAndInsertNotification,
 	rowToPrefs,
 	serializePrefs,
 	upsertDevice,
@@ -83,16 +82,13 @@ async function notify(request: Request, env: Env): Promise<Response> {
 	const tag = parseTag(body.tag);
 	const now = new Date();
 	const createdAt = now.getTime();
-	if (!(await reserveNotification(env.DB, bot, createdAt))) {
-		return errorJson(429, "rate_limited");
-	}
 	const id = crypto.randomUUID();
 
 	const prefs = await loadPrefs(env.DB);
 	const decision = deliveryForNotify(prefs, tag, now);
 	const devices = decision.kind === "send" ? await listDevices(env.DB) : [];
 
-	await insertNotification(env.DB, {
+	const stored = await reserveAndInsertNotification(env.DB, {
 		id,
 		bot,
 		title,
@@ -102,6 +98,9 @@ async function notify(request: Request, env: Env): Promise<Response> {
 		push: "pending",
 		skip_reason: null,
 	});
+	if (!stored) {
+		return errorJson(429, "rate_limited");
+	}
 
 	let push: PushOutcome = "skipped";
 	let skipReason: string | null = null;

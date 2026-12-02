@@ -174,6 +174,28 @@ describe("notification quota", () => {
 		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications").first("count")).toBe(20);
 	});
 
+	it.each(["ABORT", "IGNORE"])("does not charge quota when inbox insert fails (%s)", async (failure) => {
+		await env.DB.prepare("INSERT INTO bot_notification_rate_limits (bot, window_start, count) VALUES (?, ?, ?)")
+			.bind("steve", Date.now(), 19).run();
+		const quotaCount = () => env.DB.prepare("SELECT count FROM bot_notification_rate_limits WHERE bot = 'steve'").first("count");
+		const inboxCount = () => env.DB.prepare("SELECT COUNT(*) AS count FROM notifications").first("count");
+		await env.DB.prepare(
+			`CREATE TRIGGER reject_inbox_insert BEFORE INSERT ON notifications BEGIN SELECT RAISE(${failure}${failure === "ABORT" ? ", 'insert failed'" : ""}); END`,
+		).run();
+		try {
+			expect((await notify()).status).toBe(500);
+			expect(await quotaCount()).toBe(19);
+			expect(await inboxCount()).toBe(0);
+		} finally {
+			await env.DB.prepare("DROP TRIGGER reject_inbox_insert").run();
+		}
+		expect((await notify()).status).toBe(200);
+		expect(await quotaCount()).toBe(20);
+		expect(await inboxCount()).toBe(1);
+		expect((await notify()).status).toBe(429);
+		expect(await inboxCount()).toBe(1);
+	});
+
 	async function seedFullWindow(windowStart: number) {
 		await env.DB.prepare("INSERT INTO bot_notification_rate_limits (bot, window_start, count) VALUES (?, ?, ?)")
 			.bind("steve", windowStart, 20)
