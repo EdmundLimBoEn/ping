@@ -22,6 +22,7 @@ import { errorJson, HttpError, json, optionalString, readJson, requireString } f
 
 const TITLE_MAX = 200;
 const BODY_MAX = 2000;
+const APNS_DISPATCH_SLOTS = 6;
 const TOKEN_RE = /^[0-9a-fA-F]{64,200}$/;
 
 export default {
@@ -121,7 +122,7 @@ async function notify(request: Request, env: Env): Promise<Response> {
 		skipReason = "no_devices";
 	} else {
 		const dryRun = env.APNS_DRY_RUN === "1";
-		await Promise.all(devices.map(async (device) => {
+		const sendToDevice = async (device: (typeof devices)[number]) => {
 			let result: ApnsResult;
 			try {
 				result = await sendAlert({
@@ -161,6 +162,13 @@ async function notify(request: Request, env: Env): Promise<Response> {
 						reason: result.reason,
 					}),
 				);
+			}
+		};
+		// Keep the dispatch queue request-local and outside each send's deadline.
+		const pending = devices.values();
+		await Promise.all(Array.from({ length: Math.min(APNS_DISPATCH_SLOTS, devices.length) }, async () => {
+			for (const device of pending) {
+				await sendToDevice(device);
 			}
 		}));
 		push = sent > 0 ? "sent" : "failed";
