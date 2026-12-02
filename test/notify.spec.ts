@@ -2,6 +2,8 @@ import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import * as apns from "../src/apns";
+import * as db from "../src/db";
 import { hmacHex } from "../src/hash";
 
 const OWNER = "test-owner-secret";
@@ -217,6 +219,26 @@ describe("notification quota", () => {
 			env,
 		);
 	}
+
+	it("rejects a full quota before reading devices or calling APNs", async () => {
+		const windowStart = Date.parse("2026-11-05T12:00:00Z");
+		await seedFullWindow(windowStart);
+		const deviceRead = vi.spyOn(db, "listDevices").mockRejectedValue(new Error("device read failed"));
+		const sendAlert = vi.spyOn(apns, "sendAlert");
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const response = await notifyAt(windowStart + 30_000);
+			expect(response.status).toBe(429);
+			expect(await response.json()).toEqual({ error: "rate_limited" });
+			expect(deviceRead).not.toHaveBeenCalled();
+			expect(sendAlert).not.toHaveBeenCalled();
+			expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM notifications").first("count")).toBe(0);
+		} finally {
+			vi.useRealTimers();
+			deviceRead.mockRestore();
+			sendAlert.mockRestore();
+		}
+	});
 
 	it("accepts legitimate traffic from another bot while the first is at capacity", async () => {
 		const windowStart = Date.parse("2026-11-05T12:00:00Z");
