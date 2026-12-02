@@ -83,10 +83,13 @@ describe("notification retention", () => {
 		await env.DB.prepare("CREATE INDEX idx_notifications_created ON notifications (created_at DESC, id ASC)").run();
 		try {
 			const ids = Array.from({ length: 501 }, (_, i) => String(i).padStart(3, "0"));
-			for (const id of ids.slice(0, 500).reverse()) {
-				await env.DB.prepare(
-					"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES (?, ?, '', '', ?, 'none')",
-				).bind(id, "retention-bot", now).run();
+			const seedIds = ids.slice(0, 500).reverse();
+			for (let offset = 0; offset < seedIds.length; offset += 50) {
+				await env.DB.batch(seedIds.slice(offset, offset + 50).map((id) =>
+					env.DB.prepare(
+						"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES (?, ?, '', '', ?, 'none')",
+					).bind(id, "retention-bot", now),
+				));
 			}
 			await env.DB.prepare(
 				"INSERT INTO notifications (id, bot, title, body, created_at, push) VALUES ('other', 'other-bot', '', '', ?, 'none')",
