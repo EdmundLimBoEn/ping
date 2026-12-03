@@ -54,6 +54,32 @@ describe("inbox ordering", () => {
 	});
 });
 
+describe("notification quota lookup", () => {
+	it("reads capacity only when the reservation is rejected", async () => {
+		const reads: number[] = [];
+		const db: D1Database = {
+			prepare: env.DB.prepare.bind(env.DB),
+			exec: env.DB.exec.bind(env.DB),
+			withSession: env.DB.withSession.bind(env.DB),
+			dump: env.DB.dump.bind(env.DB),
+			async batch<T>(statements: D1PreparedStatement[]) {
+				const results = await env.DB.batch<T>(statements);
+				reads.push(results[2].meta.rows_read);
+				return results;
+			},
+		};
+		const row = {
+			id: "quota-first", bot: "quota-read-bot", title: "", body: "", tag: null,
+			created_at: now, push: "none" as const, skip_reason: null,
+		};
+		expect(await reserveAndInsertNotification(db, row)).toBe(true);
+		await env.DB.prepare("UPDATE bot_notification_rate_limits SET count = 19 WHERE bot = ?").bind(row.bot).run();
+		expect(await reserveAndInsertNotification(db, { ...row, id: "quota-last" })).toBe(true);
+		expect(await reserveAndInsertNotification(db, { ...row, id: "quota-rejected" })).toBe(false);
+		expect(reads).toEqual([0, 0, 1]);
+	});
+});
+
 describe("notification query plans", () => {
 	it("reads the inbox without a temporary sort", async () => {
 		const { results } = await env.DB.prepare(

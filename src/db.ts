@@ -154,7 +154,9 @@ export async function reserveAndInsertNotification(
 				count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END`,
 		).bind(row.bot, row.created_at, cutoff, cutoff),
 		db.prepare(
-			`SELECT 1 FROM bot_notification_rate_limits WHERE ${AT_CAPACITY_SQL}`,
+			// CASE short-circuits the quota read after a successful reservation.
+			`SELECT 1 WHERE CASE WHEN changes() = 0
+			 THEN EXISTS (SELECT 1 FROM bot_notification_rate_limits WHERE ${AT_CAPACITY_SQL}) ELSE 0 END`,
 		).bind(row.bot, cutoff, NOTIFICATION_LIMIT),
 	]);
 	if (insert.meta.changes === 0) {
