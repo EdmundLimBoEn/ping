@@ -164,15 +164,22 @@ describe("device environment validation", () => {
 });
 
 describe("device token validation", () => {
-	it("rejects an incomplete hex byte without inserting a device", async () => {
-		const token = "a".repeat(65);
+	it.each(["", "a", "a".repeat(65), "ag", "aa\n\n"])("rejects invalid hex token %j without inserting a device", async (token) => {
 		const response = await owner("/devices", "POST", { token, environment: "sandbox" });
 		expect(response.status).toBe(400);
 		expect(await response.json()).toEqual({ error: "invalid_token" });
 		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM devices WHERE token = ?").bind(token).first()).toEqual({ count: 0 });
 	});
 
-	it.each([64, 66])("registers a %i-character hex token", async (length) => {
+	it("rejects a token exceeding the JSON body size limit", async () => {
+		const token = "a".repeat(64 * 1024);
+		const response = await owner("/devices", "POST", { token, environment: "sandbox" });
+		expect(response.status).toBe(413);
+		expect(await response.json()).toEqual({ error: "invalid_json" });
+		expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM devices WHERE token = ?").bind(token).first()).toEqual({ count: 0 });
+	});
+
+	it.each([2, 64, 66, 200, 202])("registers a %i-character hex token", async (length) => {
 		const token = "a".repeat(length);
 		const response = await owner("/devices", "POST", { token, environment: "sandbox" });
 		expect(response.status).toBe(200);

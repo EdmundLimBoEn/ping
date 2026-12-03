@@ -23,7 +23,7 @@ import { errorJson, HttpError, json, optionalString, readJson, requireString } f
 const TITLE_MAX = 200;
 const BODY_MAX = 2000;
 const APNS_DISPATCH_SLOTS = 6;
-const TOKEN_RE = /^[0-9a-fA-F]{64,200}$/;
+const TOKEN_RE = /^[0-9a-fA-F]+$/;
 
 export default {
 	async fetch(request, env): Promise<Response> {
